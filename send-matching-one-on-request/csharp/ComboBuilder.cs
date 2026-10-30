@@ -239,7 +239,7 @@ static class ComboBuilder
         if (minMb != null)
         {
             fo["fileSize"] = Ob("size", (long)(minMb.Value * 1024 * 1024), "over", true, "equal", true);
-            if (maxMb != null) Console.WriteLine($"  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB ({minMb}MB) is applied and FILTER_MAX_MB ({maxMb}MB) is IGNORED, so larger files will be transferred");
+            if (maxMb != null) Console.WriteLine($"  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB ({minMb}MB) is applied and FILTER_MAX_MB ({maxMb}MB) is IGNORED, so larger files will be transferred");
         }
         else if (maxMb != null) fo["fileSize"] = Ob("size", (long)(maxMb.Value * 1024 * 1024), "over", false, "equal", true);
         if (fo.Count > 0) options["send-fileoption"] = fo;
@@ -322,7 +322,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-matching-one-on-request";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
 
         var api = new Api();
@@ -340,11 +343,11 @@ static class ComboBuilder
             body["code"] = code; body["apiKey"] = apiKey;
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             var triggerBase = Env("INNORIX_TRIGGER_BASE_URL", api.Base)!.TrimEnd('/');
             var url = $"{triggerBase}/command/{body["code"]}";
             Console.WriteLine($"  endpoint URL : {url}");
-            Console.WriteLine($"  x-api-key    : {body["apiKey"]}   (secret — anyone with it can start this transfer)");
+            Console.WriteLine($"  x-api-key    : {body["apiKey"]}   (secret - anyone with it can start this transfer)");
             if (EnvBool("FIRE_TRIGGER"))
             {
                 var (st, bd) = api.Send("POST", url, new() { ["x-api-key"] = body["apiKey"]!.ToString()! }, null);

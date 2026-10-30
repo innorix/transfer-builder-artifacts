@@ -79,11 +79,11 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `INNORIX_API_KEY` | ✔ (or token / login) | — | User API key, sent as `x-api-key` (or set `INNORIX_ACCESS_TOKEN`, or `INNORIX_EMAIL` + `INNORIX_PASSWORD`) |
 | `INNORIX_WORKSPACE_ID` |  | — | Workspace to act in |
 | `SOURCE_IDS` | ✔ | `<deviceId>,<deviceId>,<deviceId>` | Source device IDs, comma separated |
-| `SOURCE_PATHS` | ✔ | `C:/data/out,/data/out,/data/out` | One path for every source, or one per source in the same order |
+| `SOURCE_PATHS` | ✔ | `C:/data/out,/data/out,/data/out` | One path for every source, or one per source in the same order (a JSON array such as `["C:/Data, 2026/in","/data/in"]` when a path contains a comma) |
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `C:/collect` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `collect-matching-many-recurring-follow-up` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `REPEAT_EVERY` |  | `week` | `hour` · `day` · `week` · `month` |
 | `REPEAT_WEEKDAY` |  | `monday` | `week`: `sunday`…`saturday`, or a list `mon,wed,fri` |
 | `REPEAT_DAY_OF_MONTH` |  | `1` | `month`: `1`–`31`, or a list `1,15`; `last` = last day |

@@ -197,6 +197,21 @@ static class ComboBuilder
 
     // ============================================================== devices
     // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+    // *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    //   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+    static List<string> EnvPathList(string key)
+    {
+        var v = Env(key);
+        if (v != null && v.StartsWith("["))
+        {
+            JsonArray? list = null;
+            try { list = JsonNode.Parse(v) as JsonArray; } catch (Exception e) { Fail($"{key} must be a JSON array of paths: {e.Message}"); }
+            if (list == null) Fail($"{key} must be a JSON array of paths");
+            return list!.Select(x => x?.ToString().Trim() ?? "").Where(x => x.Length > 0).ToList();
+        }
+        return EnvList(key);
+    }
+
     static List<string> ExpandPaths(List<string> paths, int count, string pathsKey, string idsKey)
     {
         if (paths.Count == 0) Fail($"{pathsKey} is required (one path, or one per {idsKey})");
@@ -212,7 +227,7 @@ static class ComboBuilder
         string target = Require("TARGET_ID"), targetPath = Require("TARGET_PATH");
         var sources = EnvList("SOURCE_IDS");
         if (sources.Count == 0) Fail("missing required setting in .env: SOURCE_IDS");
-        var paths = ExpandPaths(EnvList("SOURCE_PATHS"), sources.Count, "SOURCE_PATHS", "SOURCE_IDS");
+        var paths = ExpandPaths(EnvPathList("SOURCE_PATHS"), sources.Count, "SOURCE_PATHS", "SOURCE_IDS");
         var pairs = new List<string[]>();
         for (int i = 0; i < sources.Count; i++) pairs.Add(new[] { sources[i], paths[i], target, targetPath });
         return pairs;
@@ -300,7 +315,7 @@ static class ComboBuilder
         foreach (var p in pairs) details.Add(AutomationDetail(p, options, integrity, isDir));
         var body = Ob("name", name, "flowName", name, "transferType", "normal", "timezone", Env("SCHEDULE_TZ", "Asia/Seoul"),
             "details", details, "schedules", Ar(schedule), "step", 1, "isUpcoming", false);
-        // workflow id shared by the chain (generated when FLOW_ID is blank)
+        // workflow id shared by the chain; Main() replaces it with the previous automation's when FLOW_ID is blank
         body["flowId"] = Env("FLOW_ID") ?? "builder-flow-" + (Now() / 1000);
         return body;
     }
@@ -314,7 +329,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "collect-many-after-transfer";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
 
         var api = new Api();
@@ -325,8 +343,16 @@ static class ComboBuilder
         {
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule());
 
+            // Join the previous automation's workflow: same flowId (unless FLOW_ID is set) and the next step.
+            JsonNode? prev = null;
+            try { prev = api.Call("GET", "/api/automations/" + Uri.EscapeDataString(Env("PREV_AUTOMATION_ID")!)); }
+            catch (ApiError e) { Console.WriteLine($"  note: could not read the previous automation ({e.Message}); using a new workflow id"); }
+            var prevFlowId = prev?["flowId"]?.ToString();
+            if (Env("FLOW_ID") == null && !string.IsNullOrEmpty(prevFlowId)) body["flowId"] = prevFlowId;
+            if (prev?["step"] is JsonValue sv && sv.TryGetValue<int>(out var prevStep)) body["step"] = prevStep + 1;
+
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             Console.WriteLine($"  chained after automation: {Env("PREV_AUTOMATION_ID")} (flowId {body["flowId"]})");
             return 0;
         }

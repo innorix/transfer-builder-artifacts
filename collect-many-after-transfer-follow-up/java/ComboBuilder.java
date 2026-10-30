@@ -315,6 +315,21 @@ public class ComboBuilder {
 
     // ============================================================== devices
     // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+    // *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    //   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+    static List<String> envPathList(String key) {
+        String v = env(key);
+        if (v != null && v.startsWith("[")) {
+            Object parsed;
+            try { parsed = Json.parse(v); } catch (RuntimeException e) { fail(key + " must be a JSON array of paths"); return null; }
+            if (!(parsed instanceof List)) fail(key + " must be a JSON array of paths");
+            List<String> out = new ArrayList<>();
+            for (Object o : (List<?>) parsed) if (o != null && !o.toString().trim().isEmpty()) out.add(o.toString().trim());
+            return out;
+        }
+        return envList(key);
+    }
+
     static List<String> expandPaths(List<String> paths, int count, String pathsKey, String idsKey) {
         if (paths.isEmpty()) fail(pathsKey + " is required (one path, or one per " + idsKey + ")");
         if (paths.size() == 1) { List<String> out = new ArrayList<>(); for (int i = 0; i < count; i++) out.add(paths.get(0)); return out; }
@@ -328,7 +343,7 @@ public class ComboBuilder {
         String target = require("TARGET_ID"), targetPath = require("TARGET_PATH");
         List<String> sources = envList("SOURCE_IDS");
         if (sources.isEmpty()) fail("missing required setting in .env: SOURCE_IDS");
-        List<String> paths = expandPaths(envList("SOURCE_PATHS"), sources.size(), "SOURCE_PATHS", "SOURCE_IDS");
+        List<String> paths = expandPaths(envPathList("SOURCE_PATHS"), sources.size(), "SOURCE_PATHS", "SOURCE_IDS");
         List<String[]> pairs = new ArrayList<>();
         for (int i = 0; i < sources.size(); i++)
             pairs.add(new String[]{sources.get(i), paths.get(i), target, targetPath});
@@ -409,6 +424,12 @@ public class ComboBuilder {
         return m;
     }
 
+    // Settings still holding the .env placeholders (XXX, example.com) are not real yet.
+    static boolean hasPlaceholder(Object value) {
+        String text = value instanceof String ? (String) value : Json.write(value);
+        return text.contains("XXX") || text.contains("example.com");
+    }
+
     static void ensureIntegrations(Api api) {
         for (String[] row : INTEGRATIONS) {
             String toggle = row[0], category = row[1], prefix = row[2];
@@ -420,19 +441,27 @@ public class ComboBuilder {
             if (name == null) name = config.get("name") != null ? config.get("name").toString() : "builder-" + provider;
             config.putIfAbsent("name", name);
 
-            // warn about missing required fields (the server saves it anyway, but it won't work)
+            // A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+            // being saved as an integration that cannot work.
+            if (hasPlaceholder(config)) {
+                System.out.println("  " + toggle + ": skipped - " + prefix + "_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+                continue;
+            }
             Map<String, Object> rules = asMap(api.call("GET", "/api/integrations/rules/" + provider));
             Object rule = rules.get(provider);
             if (rule == null && !rules.isEmpty()) rule = rules.values().iterator().next();
-            if (rule == null) System.out.println("  ! " + toggle + ": unknown provider '" + provider + "' — check " + prefix + "_TYPE");
+            if (rule == null) System.out.println("  ! " + toggle + ": unknown provider '" + provider + "' - check " + prefix + "_TYPE");
             else {
                 List<String> missing = new ArrayList<>();
                 for (Object f : asList(asMap(rule).get("fields"))) {
                     Map<String, Object> fm = asMap(f);
                     if (Boolean.TRUE.equals(fm.get("required")) && !config.containsKey(asStr(fm.get("id")))) missing.add(asStr(fm.get("id")));
                 }
-                if (!missing.isEmpty()) System.out.println("  ! " + toggle + ": " + prefix + "_CONFIG is missing required fields: "
-                        + String.join(", ", missing) + " — the integration is saved but will not work");
+                if (!missing.isEmpty()) {
+                    System.out.println("  " + toggle + ": skipped - " + prefix + "_CONFIG is missing required fields: "
+                            + String.join(", ", missing) + ". Add them to turn it on.");
+                    continue;
+                }
             }
 
             // reuse an existing integration with the same type + name
@@ -441,7 +470,8 @@ public class ComboBuilder {
             for (Object it : asList(api.call("GET", "/api/integrations", null, q))) {
                 Map<String, Object> im = asMap(it);
                 if (provider.equals(asStr(im.get("type"))) && name.equals(asStr(im.get("name")))) {
-                    System.out.println("  " + toggle + ": " + category + "/" + provider + " '" + name + "' already exists, reused");
+                    Object existingId = im.get("integrationId") != null ? im.get("integrationId") : im.get("id");
+                    System.out.println("  " + toggle + ": " + category + "/" + provider + " '" + name + "' already exists, reused (" + existingId + ")");
                     reused = true; break;
                 }
             }
@@ -468,6 +498,10 @@ public class ComboBuilder {
         Map<String, Object> config = new LinkedHashMap<>();
         if (action.equals("http")) {
             config.put("url", require("RUN_API_URL"));
+            if (hasPlaceholder(config.get("url"))) {
+                System.out.println("  ON_RUN_API: skipped - RUN_API_URL is still the example URL (" + config.get("url") + "). Put your own URL in to turn it on.");
+                return null;
+            }
             config.put("method", env("RUN_API_METHOD", "POST").toUpperCase());
             String body = env("RUN_API_BODY");
             if (body != null && !body.isEmpty()) {
@@ -505,6 +539,10 @@ public class ComboBuilder {
         String name = env("MONITORING_NAME");
         if (name == null) name = config.get("name") != null ? config.get("name").toString() : "builder-" + provider;
         config.putIfAbsent("name", name);
+        if (hasPlaceholder(config)) {
+            System.out.println("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+            return null;
+        }
         return obj("category", "monitoring", "type", provider, "name", name, "config", config,
                 "notificationConfig", obj("events", notifyEvents("MONITORING")));
     }
@@ -547,7 +585,7 @@ public class ComboBuilder {
         Map<String, Object> body = obj("name", name, "flowName", name, "transferType", "normal",
                 "timezone", env("SCHEDULE_TZ", "Asia/Seoul"), "details", details, "schedules", arr(schedule),
                 "step", 1, "isUpcoming", false);
-        // workflow id shared by the chain (generated when FLOW_ID is blank)
+        // workflow id shared by the chain; main() replaces it with the previous automation's when FLOW_ID is blank
         body.put("flowId", env("FLOW_ID", "builder-flow-" + (System.currentTimeMillis() / 1000)));
         if (!processors.isEmpty()) body.put("processors", processors);
         return body;
@@ -563,7 +601,10 @@ public class ComboBuilder {
 
         List<String[]> pairs = devicePairs();
         boolean isDir = envBool("SOURCE_IS_DIR", true);
-        String name = env("NAME", "collect-many-after-transfer-follow-up");
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        String name = env("NAME", "builder-" + new java.text.SimpleDateFormat("yyMMddHHmmss").format(new java.util.Date()));
+        if (name.length() > 30) fail("NAME must be 30 characters or fewer (got " + name.length() + "): " + name);
         Object[] fo = fileOptions();
         @SuppressWarnings("unchecked") Map<String, Object> options = (Map<String, Object>) fo[0];
         boolean integrity = (Boolean) fo[1];
@@ -580,8 +621,19 @@ public class ComboBuilder {
 
             Map<String, Object> body = automationBody(name, pairs, options, integrity, isDir, buildSchedule(), processors);
 
+            // Join the previous automation's workflow: same flowId (unless FLOW_ID is set) and the next step.
+            Map<String, Object> prev;
+            try {
+                prev = asMap(api.call("GET", "/api/automations/" + URLEncoder.encode(env("PREV_AUTOMATION_ID"), StandardCharsets.UTF_8)));
+            } catch (ApiError e) {
+                System.out.println("  note: could not read the previous automation (" + e.getMessage() + "); using a new workflow id");
+                prev = new LinkedHashMap<>();
+            }
+            if (env("FLOW_ID") == null && prev.get("flowId") != null) body.put("flowId", prev.get("flowId").toString());
+            if (prev.get("step") instanceof Number) body.put("step", ((Number) prev.get("step")).intValue() + 1);
+
             String automationId = asStr(asMap(api.call("POST", "/api/automations", body, null)).get("automationId"));
-            System.out.println("automation created: " + automationId);
+            System.out.println("automation created: " + automationId + "  (name: " + name + ")");
             System.out.println("  chained after automation: " + env("PREV_AUTOMATION_ID") + " (flowId " + body.get("flowId") + ")");
         } catch (ApiError e) {
             fail("API error " + e.status + ": " + e.getMessage());

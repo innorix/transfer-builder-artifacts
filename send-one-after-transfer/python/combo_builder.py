@@ -15,6 +15,7 @@
 import json
 import os
 import sys
+from urllib.parse import quote
 import time
 from datetime import datetime
 
@@ -284,7 +285,7 @@ def automation_body(name, pairs, options, integrity, is_dir, schedule):
         # one-time "upcoming" run)
         "isUpcoming": False,
     }
-    # workflow id shared by the chain (generated when FLOW_ID is blank)
+    # workflow id shared by the chain; main() replaces it with the previous automation's when FLOW_ID is blank
     body["flowId"] = env("FLOW_ID") or f"builder-flow-{int(time.time())}"
     return body
 
@@ -301,7 +302,11 @@ def main():
 
     pairs = device_pairs()
     is_dir = env_bool("SOURCE_IS_DIR", True)
-    name = env("NAME") or "send-one-after-transfer"
+    # Automation names must be unique in the workspace and at most 30 characters.
+    # Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+    name = env("NAME") or "builder-" + datetime.now().strftime("%y%m%d%H%M%S")
+    if len(name) > 30:
+        sys.exit(f"NAME must be 30 characters or fewer (got {len(name)}): {name}")
     options, integrity = file_options()
 
     api = Api()
@@ -312,8 +317,19 @@ def main():
     try:
         body = automation_body(name, pairs, options, integrity, is_dir, build_schedule())
 
+        # Join the previous automation's workflow: same flowId (unless FLOW_ID is set) and the next step.
+        try:
+            prev = api.call("GET", f"/api/automations/{quote(str(env('PREV_AUTOMATION_ID')), safe='')}") or {}
+        except ApiError as exc:
+            print(f"  note: could not read the previous automation ({exc}); using a new workflow id")
+            prev = {}
+        if not env("FLOW_ID") and prev.get("flowId"):
+            body["flowId"] = prev["flowId"]
+        if isinstance(prev.get("step"), int):
+            body["step"] = prev["step"] + 1
+
         automation_id = api.call("POST", "/api/automations", body)["automationId"]
-        print(f"automation created: {automation_id}")
+        print(f"automation created: {automation_id}  (name: {name})")
         print(f"  chained after automation: {env('PREV_AUTOMATION_ID')} (flowId {body.get('flowId')})")
 
     except ApiError as exc:

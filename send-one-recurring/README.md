@@ -41,7 +41,7 @@ Tick these off first. Everything below is done in the INNORIX Platform console (
    | Python | Python 3.8+ and `pip install requests` |
    | Node.js | Node.js 18+ (no packages to install) |
    | Java | Java 11+ (no build tool needed) |
-   | C# | .NET 8 SDK |
+   | C# | .NET 8 SDK or later |
 
 ---
 
@@ -83,7 +83,7 @@ These are the parts of that file that matter for this example (the full file als
 #   INNORIX_ACCESS_TOKEN  short-lived JWT          -> sent as Authorization: Bearer
 #   INNORIX_EMAIL + INNORIX_PASSWORD               -> the script logs in for a token
 INNORIX_API_KEY=
-# INNORIX_WORKSPACE_ID=
+INNORIX_WORKSPACE_ID=          # Workspace ID (Developer dialog, next to the API key)
 
 # ── Devices ─────────────────────────────────────────────────────────────
 # Use each device's deviceId (in the product: Devices -> select the device -> the ID at the top-right).
@@ -92,7 +92,7 @@ SOURCE_PATH=/data/out
 TARGET_ID=<deviceId>
 TARGET_PATH=/data/incoming
 SOURCE_IS_DIR=true            # false when the source path is a single file
-NAME=send-one-recurring
+NAME=                         # automation name: unique in the workspace, 30 characters max (blank = builder-<yymmddHHMMSS>, new every run)
 
 # ── When it runs ────────────────────────────────────────────────────────
 # Recurring.
@@ -118,7 +118,7 @@ INTEGRITY=true                # verify each file after the transfer
 | Key | Put here | Where to find it |
 |---|---|---|
 | `INNORIX_API_KEY` | Your personal API key | Console → profile menu (bottom-left) → **Developer** |
-| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Uncomment and set it if your account has more than one workspace |
+| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Set it if your account has more than one workspace |
 | `SOURCE_ID` / `TARGET_ID` | Device IDs | Console → **Devices** → select device → ID at top-right |
 | `SOURCE_PATH` | Folder on the source device | Any existing folder; use `/` even on Windows (`C:/data/out`) |
 | `TARGET_PATH` | Folder on the target device | Created if missing; not `/` or empty |
@@ -165,13 +165,13 @@ To use a different `.env`, pass its path: `python combo_builder.py path/to/other
 ```text
 [send-one-recurring]  1 device pair(s)
   first run at 2026-10-27T09:00:00 (Asia/Seoul); no immediate run
-automation created: A2025…
+automation created: A2025…  (name: builder-261030…)
   repeat: every week {"type": "week", "hour": "09", "minute": "00", "ampm": "am", "timezone": "Asia/Seoul", "dayInWeek": ["monday"]}
 ```
 
 ### Confirm the result
 
-1. **Right away, in the console:** open **Automations**; `send-one-recurring` is listed with its next run. The script also printed `first run at …`.
+1. **Right away, in the console:** open **Automations**; the new automation (`builder-<yymmddHHMMSS>`, or your `NAME`) is listed with its next run. The script also printed `first run at …`.
 2. **On each occurrence:** a new run appears under **Transfers**, then **History**.
 3. **Files arrived:** the files are in `TARGET_PATH` on the target device.
 4. **Do not want to wait for the first occurrence?** Set `REPEAT_RUN_NOW=true` and run the script again: it runs once immediately *and* keeps the schedule.

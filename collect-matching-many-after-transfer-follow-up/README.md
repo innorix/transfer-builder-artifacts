@@ -44,7 +44,7 @@ Tick these off first. Everything below is done in the INNORIX Platform console (
    | Python | Python 3.8+ and `pip install requests` |
    | Node.js | Node.js 18+ (no packages to install) |
    | Java | Java 11+ (no build tool needed) |
-   | C# | .NET 8 SDK |
+   | C# | .NET 8 SDK or later |
 
 ---
 
@@ -86,21 +86,22 @@ These are the parts of that file that matter for this example (the full file als
 #   INNORIX_ACCESS_TOKEN  short-lived JWT          -> sent as Authorization: Bearer
 #   INNORIX_EMAIL + INNORIX_PASSWORD               -> the script logs in for a token
 INNORIX_API_KEY=
-# INNORIX_WORKSPACE_ID=
+INNORIX_WORKSPACE_ID=          # Workspace ID (Developer dialog, next to the API key)
 
 # ── Devices ─────────────────────────────────────────────────────────────
 # Use each device's deviceId (in the product: Devices -> select the device -> the ID at the top-right).
 SOURCE_IDS=<deviceId>,<deviceId>,<deviceId>   # every source device, comma separated
 SOURCE_PATHS=C:/data/out,/data/out,/data/out   # one path for every source, or one per source in the same order
+# SOURCE_PATHS=["C:/Data, 2026/in","/data/incoming"]   # JSON array form when a path contains a comma
 TARGET_ID=<deviceId>
 TARGET_PATH=C:/collect
 SOURCE_IS_DIR=true            # false when the source path is a single file
-NAME=collect-matching-many-after-transfer-follow-up
+NAME=                         # automation name: unique in the workspace, 30 characters max (blank = builder-<yymmddHHMMSS>, new every run)
 
 # ── When it runs ────────────────────────────────────────────────────────
 # After another automation finishes (workflow chaining).
 PREV_AUTOMATION_ID=           # the automationId this one waits for
-FLOW_ID=                      # workflow id shared by the chain (blank = generated)
+FLOW_ID=                      # workflow id shared by the chain (blank = the previous automation's)
 SCHEDULE_TZ=Asia/Seoul        # timezone of the automation
 
 # ── File options ────────────────────────────────────────────────────────
@@ -120,7 +121,8 @@ INTEGRITY=true                # verify each file after the transfer
 NOTIFY_EVENTS=completed,error
 
 # Message (slack, microsoft_teams, discord, telegram, ...) — a workspace-wide integration.
-#   Slack needs webhookUrl (and channel) in MESSAGE_CONFIG — without them it is saved but sends nothing.
+#   Slack needs webhookUrl (and channel) in MESSAGE_CONFIG. While a *_CONFIG still has a placeholder (XXX)
+#   or misses a required field, that action is skipped for the run; the transfer itself still runs.
 #   MESSAGE_EVENTS overrides NOTIFY_EVENTS for this action only (blank = NOTIFY_EVENTS).
 ON_MESSAGE=true
 MESSAGE_TYPE=slack
@@ -148,13 +150,13 @@ VIRUS_SCAN_CONFIG={"scanTiming":"before_transfer_source","onDetection":"block_tr
 | Key | Put here | Where to find it |
 |---|---|---|
 | `INNORIX_API_KEY` | Your personal API key | Console → profile menu (bottom-left) → **Developer** |
-| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Uncomment and set it if your account has more than one workspace |
+| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Set it if your account has more than one workspace |
 | `SOURCE_IDS` | All source device IDs, comma-separated | Console → **Devices** → select device → ID at top-right |
 | `TARGET_ID` | The collecting device's ID | Same place |
 | `SOURCE_PATHS` | One folder read on every source, or one per source | Must exist on each source; same order as `SOURCE_IDS` |
 | `TARGET_PATH` | Folder on the target device | Created if missing; not `/` or empty |
 | `PREV_AUTOMATION_ID` | ID of the automation that must finish first (`A…`) | Console → **Automations** → open it, or the `automation created:` line of another example |
-| `FLOW_ID` | Workflow ID (optional) | Leave blank for a new workflow, or paste an existing one to join it |
+| `FLOW_ID` | Workflow ID (optional) | Leave blank to join the previous automation's workflow as its next step, or paste another workflow ID |
 | `FILTER_EXT` + `FILTER_MODE` | Extensions and whether they are blocked or allowed | Your choice. The Builder default blocks `exe,msi,bat` |
 | `FILTER_MIN_MB` / `FILTER_MAX_MB` | Size bounds in megabytes (optional) | One bound is applied; if both are set, the minimum wins |
 | `MESSAGE_CONFIG` | JSON with the Slack webhook URL and channel | Slack → Apps → Incoming Webhooks |
@@ -202,21 +204,22 @@ To use a different `.env`, pass its path: `python combo_builder.py path/to/other
 integrations:
   ON_MESSAGE: notification/slack 'builder-message-slack' created (I2025…)
   ON_VIRUS_SCAN: security/microsoft_defender 'builder-virus-scan-defender' created (I2025…)
-automation created: A2025…
-  chained after automation: A2025…PREV (flowId builder-flow-1761000000)
+automation created: A2025…  (name: builder-261030…)
+  chained after automation: A2025…PREV (flowId F2025…, the previous automation's)
 ```
 
-If you see a line like this, the follow-up action was saved but is not yet usable:
+A follow-up action that is not set up yet is skipped for this run, and the transfer still runs. The script says which one and why:
 
 ```text
-  ! ON_MESSAGE: MESSAGE_CONFIG is missing required fields: webhookUrl — the integration is saved but will not work
+  ON_MESSAGE: skipped - MESSAGE_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.
+  ON_MESSAGE: skipped - MESSAGE_CONFIG is missing required fields: webhookUrl. Add them to turn it on.
 ```
 
-Add the listed fields to the JSON in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) and run again. The script reuses the integration it already created, so running twice is safe.
+Put your real values in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) and run again. An integration the script already created (same type and name) is reused, but each run creates a new automation.
 
 ### Confirm the result
 
-1. **Right away, in the console:** open **Automations**; `collect-matching-many-after-transfer-follow-up` is listed in the same workflow as the automation in `PREV_AUTOMATION_ID`.
+1. **Right away, in the console:** open **Automations**; the new automation (`builder-<yymmddHHMMSS>`, or your `NAME`) is listed in the same workflow as the automation in `PREV_AUTOMATION_ID`.
 2. **Run the first automation** (open it in the console and run it, or re-run the script that created it). When it finishes, this one starts on its own and appears under **Transfers**. Slack gets the start and completion messages.
 3. **Files arrived:** the files are in `TARGET_PATH` on the target device, with the files from every source. Files that matched the deny list (`.exe`, `.msi`, `.bat`) are *not* there. Files with the same name from different sources overwrite each other by default; set `SAVE_PATH=device` to keep each source in its own subfolder.
 4. **Chain a third step:** copy this automation's ID from the `automation created:` line and use it as `PREV_AUTOMATION_ID` in another example.
@@ -235,7 +238,7 @@ Add the listed fields to the JSON in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) a
 | `missing required setting in .env: PREV_AUTOMATION_ID` | Paste the ID of the automation that should run first (it starts with `A`). |
 | It never starts | It only starts when the *previous* automation finishes a run. Run that one from the console and watch **Transfers**. Both must be in the same workspace. |
 | Blocked files still arrive | `FILTER_MODE` is `allow`, not `deny`, or the extension is missing from `FILTER_EXT`. Use `FILTER_MODE=deny` and `FILTER_EXT=exe,msi,bat`. |
-| `… is missing required fields` | Add the listed fields to the `*_CONFIG` JSON. To see all fields a provider needs: `GET /api/integrations/rules/<type>`. |
+| `skipped - … placeholder value (XXX)` / `skipped - … missing required fields` | That follow-up was turned off for this run; the transfer still ran. Put real values in the `*_CONFIG` JSON. To see all fields a provider needs: `GET /api/integrations/rules/<type>`. |
 | The files are not scanned | Only `VIRUS_SCAN_TYPE=microsoft_defender` scans today; other scanners are saved but do nothing. Defender must be present on the source device. |
 | `SAVE_PATH must be root|date|device` / `DUPLICATE_ACTION must be …` | Use one of the listed values exactly as written. |
 | `cannot reach https://app.innorix.com` | Network or proxy. Node.js behind a proxy: `NODE_USE_ENV_PROXY=1 node combo_builder.js` (Node 22.21+ / 24+). |
@@ -253,7 +256,7 @@ Everything below is a one-line change in `.env`. Anything beyond these keys (ano
 - **Scan after arrival instead of before sending:** `"scanTiming":"after_transfer_target"` in `VIRUS_SCAN_CONFIG`.
 - **Skip infected files but keep going:** `"onDetection":"alert_only"` (the default `block_transfer` stops the transfer).
 - **Add more follow-ups:** `ON_MONITORING=true` (Grafana, Datadog, …), `ON_EMAIL=true`, `ON_RUN_API=true` + `RUN_API_URL` to call your own webhook. They can be combined.
-- **Join an existing workflow instead of creating one:** paste its ID into `FLOW_ID`.
+- **Use another workflow:** paste its ID into `FLOW_ID` (blank = the previous automation's workflow).
 - **Build a longer chain:** use this automation's ID as `PREV_AUTOMATION_ID` in the next example.
 - **Keep each source apart:** `SAVE_PATH=device` creates one subfolder per source device under `TARGET_PATH`.
 - **Keep the files in a dated subfolder:** `SAVE_PATH=date`. What to do with a file that already exists: `DUPLICATE_ACTION=overwrite|rename|skip`.

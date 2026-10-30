@@ -276,7 +276,7 @@ async function waitFor(api, monitorId, timeoutSec, intervalSec = 3, heartbeatSec
     if (state !== lastState) { lastState = state; lastChange = now; }
     if (state !== lastState || now - lastBeat >= heartbeatSec * 1000 || lastBeat === start) {
       const stalled = Math.floor((now - lastChange) / 1000);
-      const note = stalled >= 60 ? `  — no progress for ${stalled}s; check the target agent/connection` : '';
+      const note = stalled >= 60 ? `  - no progress for ${stalled}s; check the target agent/connection` : '';
       console.log(`    status: ${STATUS[status] ?? status} (${percent}%)  [${Math.floor((now - start) / 1000)}s elapsed]${note}`);
       lastBeat = now;
     }
@@ -284,7 +284,7 @@ async function waitFor(api, monitorId, timeoutSec, intervalSec = 3, heartbeatSec
     await sleep(intervalSec * 1000);
   }
   throw new Error(`transfer ${monitorId} did not finish within ${timeoutSec}s ` +
-    '(still running — raise WAIT_TIMEOUT, or set WAIT=false to not wait)');
+    '(still running - raise WAIT_TIMEOUT, or set WAIT=false to not wait)');
 }
 
 // Non-transfer summary row kinds in the active list — skip these; a real transfer
@@ -302,6 +302,14 @@ async function activeMonitorIds(api, automationId) {
     .filter(Boolean);
 }
 
+async function finishedMonitorIds(api, automationId) {
+  // A run that already finished has left the active list; it is in the execution log instead
+  // (GET /api/automations/{id}/executions, data = [ { monitorId, status, ... } ]).
+  const result = await api.call('GET', `/api/automations/${encodeURIComponent(automationId)}/executions`).catch(() => null);
+  const records = Array.isArray(result) ? result : (result && result.data) || [];
+  return records.map((r) => r.monitorId).filter(Boolean);
+}
+
 async function resolveMonitorIds(api, automationId, expected, intervalSec = 3, appearWaitSec = 120) {
   // Poll until the run(s) start and collect their monitorIds (accumulated across polls,
   // so a short transfer that finishes between polls is not missed).
@@ -309,6 +317,9 @@ async function resolveMonitorIds(api, automationId, expected, intervalSec = 3, a
   const seen = [];
   for (;;) {
     for (const mid of await activeMonitorIds(api, automationId)) if (!seen.includes(mid)) seen.push(mid);
+    if (seen.length < expected) {
+      for (const mid of await finishedMonitorIds(api, automationId)) if (!seen.includes(mid)) seen.push(mid);
+    }
     if (seen.length >= expected || (Date.now() - start) / 1000 >= appearWaitSec) {
       return seen.length >= expected ? seen.slice(0, expected) : seen;
     }
@@ -327,14 +338,14 @@ async function waitForRun(api, automationId, expected) {
   const appearWait = envInt('APPEAR_WAIT', 120);
   const monitorIds = await resolveMonitorIds(api, automationId, expected, 3, appearWait);
   if (!monitorIds.length) {
-    console.log(`  ERROR: no transfer started within ${appearWait}s — the automation was created but nothing ran. Check GET /api/transfers?automationId=${automationId}`);
+    console.log(`  ERROR: no transfer started within ${appearWait}s - the automation was created but nothing ran. Check GET /api/transfers?automationId=${automationId}`);
     return 1;
   }
   const missing = expected - monitorIds.length;
   if (missing > 0) {
     console.log(`  ERROR: only ${monitorIds.length} of ${expected} transfer(s) started within ${appearWait}s (raise APPEAR_WAIT if the devices are slow to pick the run up)`);
   }
-  console.log(`  run started: ${monitorIds.length} transfer(s) — ${monitorIds.join(', ')}`);
+  console.log(`  run started: ${monitorIds.length} transfer(s) - ${monitorIds.join(', ')}`);
   let failed = 0;
   for (const monitorId of monitorIds) {
     const detail = await waitFor(api, monitorId, envInt('WAIT_TIMEOUT', 3600));
@@ -345,12 +356,20 @@ async function waitForRun(api, automationId, expected) {
 }
 
 // ================================================================== main
+function runStamp() {
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).slice(-2)}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function main() {
   loadEnvFile(process.argv[2] || path.join(__dirname, '.env'));
 
   const pairs = devicePairs();
   const isDir = envBool('SOURCE_IS_DIR', true);
-  const name = env('NAME') || 'send-one-now';
+  // Automation names must be unique in the workspace and at most 30 characters.
+  // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+  const name = env('NAME') || `builder-${runStamp()}`;
+  if (name.length > 30) fail(`NAME must be 30 characters or fewer (got ${name.length}): ${name}`);
   const { options, integrity } = fileOptions();
 
   const api = await new Api().init();
@@ -361,7 +380,7 @@ async function main() {
     const body = automationBody(name, pairs, options, integrity, isDir, buildSchedule());
 
     const automationId = (await api.call('POST', '/api/automations', body)).automationId;
-    console.log(`automation created: ${automationId}`);
+    console.log(`automation created: ${automationId}  (name: ${name})`);
     process.exit(await waitForRun(api, automationId, pairs.length));
   } catch (e) {
     if (e instanceof ApiError) fail(`API error ${e.status}: ${e.message}`);

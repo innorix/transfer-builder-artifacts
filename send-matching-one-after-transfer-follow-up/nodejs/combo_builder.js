@@ -233,7 +233,7 @@ function fileOptions() {
   const minMb = envFloat('FILTER_MIN_MB'), maxMb = envFloat('FILTER_MAX_MB');
   if (minMb !== null) {
     fo.fileSize = { size: Math.round(minMb * 1024 * 1024), over: true, equal: true };
-    if (maxMb !== null) console.log(`  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB (${minMb}MB) is applied and FILTER_MAX_MB (${maxMb}MB) is IGNORED, so larger files will be transferred`);
+    if (maxMb !== null) console.log(`  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB (${minMb}MB) is applied and FILTER_MAX_MB (${maxMb}MB) is IGNORED, so larger files will be transferred`);
   } else if (maxMb !== null) {
     fo.fileSize = { size: Math.round(maxMb * 1024 * 1024), over: false, equal: true };
   }
@@ -267,6 +267,11 @@ function notifyEvents(prefix) {
   return Object.fromEntries(evs.map((e) => [e, true]));
 }
 
+// Settings still holding the .env placeholders (XXX, example.com) are not real yet.
+function hasPlaceholder(value) {
+  return /XXX|example\.com/.test(typeof value === 'string' ? value : JSON.stringify(value || {}));
+}
+
 async function ensureIntegrations(api) {
   for (const [toggle, category, prefix] of INTEGRATIONS) {
     if (!envBool(toggle)) continue;
@@ -277,19 +282,27 @@ async function ensureIntegrations(api) {
     const name = env(`${prefix}_NAME`) || config.name || `builder-${provider}`;
     if (config.name === undefined) config.name = name;
 
-    // warn about missing required fields (the server saves it anyway, but it won't work)
+    // A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+    // being saved as an integration that cannot work.
+    if (hasPlaceholder(config)) {
+      console.log(`  ${toggle}: skipped - ${prefix}_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.`);
+      continue;
+    }
     const rules = (await api.call('GET', `/api/integrations/rules/${provider}`)) || {};
     const rule = rules[provider] || Object.values(rules)[0] || null;
-    if (!rule) console.log(`  ! ${toggle}: unknown provider '${provider}' — check ${prefix}_TYPE`);
+    if (!rule) console.log(`  ! ${toggle}: unknown provider '${provider}' - check ${prefix}_TYPE`);
     else {
       const missing = (rule.fields || []).filter((f) => f.required && config[f.id] === undefined).map((f) => f.id);
-      if (missing.length) console.log(`  ! ${toggle}: ${prefix}_CONFIG is missing required fields: ${missing.join(', ')} — the integration is saved but will not work`);
+      if (missing.length) {
+        console.log(`  ${toggle}: skipped - ${prefix}_CONFIG is missing required fields: ${missing.join(', ')}. Add them to turn it on.`);
+        continue;
+      }
     }
 
     // reuse an existing integration with the same type + name
     const existing = (await api.call('GET', '/api/integrations', undefined, { category })) || [];
     const found = existing.find((it) => it.type === provider && it.name === name);
-    if (found) { console.log(`  ${toggle}: ${category}/${provider} '${name}' already exists, reused`); continue; }
+    if (found) { console.log(`  ${toggle}: ${category}/${provider} '${name}' already exists, reused (${found.integrationId || found.id})`); continue; }
     const bodyReq = { name, type: provider, category, config, notificationConfig: { events } };
     for (const k of ['webhookUrl', 'baseUrl', 'mode', 'authType']) if (config[k] !== undefined) bodyReq[k] = config[k];
     if (config.webhookUrl !== undefined && bodyReq.mode === undefined) bodyReq.mode = 'webhook';
@@ -309,6 +322,10 @@ function runApiProcessor() {
   const config = {};
   if (action === 'http') {
     config.url = require_('RUN_API_URL');
+    if (hasPlaceholder(config.url)) {
+      console.log(`  ON_RUN_API: skipped - RUN_API_URL is still the example URL (${config.url}). Put your own URL in to turn it on.`);
+      return null;
+    }
     config.method = env('RUN_API_METHOD', 'POST').toUpperCase();
     if (env('RUN_API_BODY')) {
       const parsed = envJson('RUN_API_BODY', null);
@@ -343,6 +360,10 @@ function monitoringProcessor() {
   if (typeof config !== 'object' || Array.isArray(config)) fail('MONITORING_CONFIG must be a JSON object');
   const name = env('MONITORING_NAME') || config.name || `builder-${provider}`;
   if (config.name === undefined) config.name = name;
+  if (hasPlaceholder(config)) {
+    console.log('  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.');
+    return null;
+  }
   return { category: 'monitoring', type: provider, name, config, notificationConfig: { events: notifyEvents('MONITORING') } };
 }
 
@@ -384,19 +405,27 @@ function automationBody(name, pairs, options, integrity, isDir, schedule, proces
     schedules: [schedule],
     step: 1, isUpcoming: false,
   };
-  // workflow id shared by the chain (generated when FLOW_ID is blank)
+  // workflow id shared by the chain; main() replaces it with the previous automation's when FLOW_ID is blank
   body.flowId = env('FLOW_ID') || `builder-flow-${Math.floor(Date.now() / 1000)}`;
   if (processors.length) body.processors = processors;
   return body;
 }
 
 // ================================================================== main
+function runStamp() {
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).slice(-2)}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function main() {
   loadEnvFile(process.argv[2] || path.join(__dirname, '.env'));
 
   const pairs = devicePairs();
   const isDir = envBool('SOURCE_IS_DIR', true);
-  const name = env('NAME') || 'send-matching-one-after-transfer-follow-up';
+  // Automation names must be unique in the workspace and at most 30 characters.
+  // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+  const name = env('NAME') || `builder-${runStamp()}`;
+  if (name.length > 30) fail(`NAME must be 30 characters or fewer (got ${name.length}): ${name}`);
   const { options, integrity } = fileOptions();
   const processors = afterTransferProcessors();
 
@@ -409,8 +438,16 @@ async function main() {
 
     const body = automationBody(name, pairs, options, integrity, isDir, buildSchedule(), processors);
 
+    // Join the previous automation's workflow: same flowId (unless FLOW_ID is set) and the next step.
+    const prev = await api.call('GET', `/api/automations/${encodeURIComponent(env('PREV_AUTOMATION_ID'))}`)
+      .catch((e) => { console.log(`  note: could not read the previous automation (${e.message}); using a new workflow id`); return null; });
+    if (prev) {
+      if (!env('FLOW_ID') && prev.flowId) body.flowId = prev.flowId;
+      if (Number.isInteger(prev.step)) body.step = prev.step + 1;
+    }
+
     const automationId = (await api.call('POST', '/api/automations', body)).automationId;
-    console.log(`automation created: ${automationId}`);
+    console.log(`automation created: ${automationId}  (name: ${name})`);
     console.log(`  chained after automation: ${env('PREV_AUTOMATION_ID')} (flowId ${body.flowId})`);
   } catch (e) {
     if (e instanceof ApiError) fail(`API error ${e.status}: ${e.message}`);

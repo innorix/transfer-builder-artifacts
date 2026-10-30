@@ -98,7 +98,7 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `/data/incoming` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-matching-one-recurring` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `REPEAT_EVERY` |  | `week` | `hour` · `day` · `week` · `month` |
 | `REPEAT_WEEKDAY` |  | `monday` | `week`: `sunday`…`saturday`, or a list `mon,wed,fri` |
 | `REPEAT_DAY_OF_MONTH` |  | `1` | `month`: `1`–`31`, or a list `1,15`; `last` = last day |
@@ -130,7 +130,7 @@ Before execution, review any enabled options, including message notifications, v
 
 When an option such as `ON_MESSAGE` or `ON_VIRUS_SCAN` is enabled, the program may create or reuse a workspace-level integration. Provider-specific configuration may be required. Check the corresponding `*_CONFIG` value and consult the provider's requirements; the API endpoint `GET /api/integrations/rules/{type}` lists required integration fields.
 
-Do not assume that `{}` is sufficient for an enabled integration. If required fields are missing, the program may report a warning and the integration may be saved without working correctly.
+Do not assume that `{}` is sufficient for an enabled integration. If required fields are missing, or a `*_CONFIG` still has a placeholder such as `XXX`, the program skips that follow-up for this run and prints why; the transfer itself still runs.
 
 ## 3. Configure Authentication
 

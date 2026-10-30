@@ -206,6 +206,21 @@ static class ComboBuilder
 
     // ============================================================== devices
     // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+    // *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    //   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+    static List<string> EnvPathList(string key)
+    {
+        var v = Env(key);
+        if (v != null && v.StartsWith("["))
+        {
+            JsonArray? list = null;
+            try { list = JsonNode.Parse(v) as JsonArray; } catch (Exception e) { Fail($"{key} must be a JSON array of paths: {e.Message}"); }
+            if (list == null) Fail($"{key} must be a JSON array of paths");
+            return list!.Select(x => x?.ToString().Trim() ?? "").Where(x => x.Length > 0).ToList();
+        }
+        return EnvList(key);
+    }
+
     static List<string> ExpandPaths(List<string> paths, int count, string pathsKey, string idsKey)
     {
         if (paths.Count == 0) Fail($"{pathsKey} is required (one path, or one per {idsKey})");
@@ -221,7 +236,7 @@ static class ComboBuilder
         string source = Require("SOURCE_ID"), sourcePath = Require("SOURCE_PATH");
         var targets = EnvList("TARGET_IDS");
         if (targets.Count == 0) Fail("missing required setting in .env: TARGET_IDS");
-        var paths = ExpandPaths(EnvList("TARGET_PATHS"), targets.Count, "TARGET_PATHS", "TARGET_IDS");
+        var paths = ExpandPaths(EnvPathList("TARGET_PATHS"), targets.Count, "TARGET_PATHS", "TARGET_IDS");
         var pairs = new List<string[]>();
         for (int i = 0; i < targets.Count; i++) pairs.Add(new[] { source, sourcePath, targets[i], paths[i] });
         return pairs;
@@ -255,7 +270,7 @@ static class ComboBuilder
         if (minMb != null)
         {
             fo["fileSize"] = Ob("size", (long)(minMb.Value * 1024 * 1024), "over", true, "equal", true);
-            if (maxMb != null) Console.WriteLine($"  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB ({minMb}MB) is applied and FILTER_MAX_MB ({maxMb}MB) is IGNORED, so larger files will be transferred");
+            if (maxMb != null) Console.WriteLine($"  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB ({minMb}MB) is applied and FILTER_MAX_MB ({maxMb}MB) is IGNORED, so larger files will be transferred");
         }
         else if (maxMb != null) fo["fileSize"] = Ob("size", (long)(maxMb.Value * 1024 * 1024), "over", false, "equal", true);
         if (fo.Count > 0) options["send-fileoption"] = fo;
@@ -354,7 +369,7 @@ static class ComboBuilder
             if (changed || now - lastBeat >= 15000)
             {
                 long stalled = (now - lastChange) / 1000;
-                var note = stalled >= 60 ? $"  — no progress for {stalled}s; check the target agent/connection" : "";
+                var note = stalled >= 60 ? $"  - no progress for {stalled}s; check the target agent/connection" : "";
                 Console.WriteLine($"    status: {(status != null && STATUS.ContainsKey(status.Value) ? STATUS[status.Value] : status?.ToString())} ({percentStr}%)  [{(now - start) / 1000}s elapsed]{note}");
                 lastBeat = now;
             }
@@ -362,7 +377,7 @@ static class ComboBuilder
             if (isTerminal) return detail;
             Thread.Sleep(3000);
         }
-        throw new Exception($"transfer {monitorId} did not finish within {timeoutSec}s (still running — raise WAIT_TIMEOUT, or set WAIT=false to not wait)");
+        throw new Exception($"transfer {monitorId} did not finish within {timeoutSec}s (still running - raise WAIT_TIMEOUT, or set WAIT=false to not wait)");
     }
 
     // Non-transfer summary row kinds in the active list — skip these; a real transfer
@@ -387,6 +402,17 @@ static class ComboBuilder
         return ids;
     }
 
+    // A run that already finished has left the active list; it is in the execution log instead
+    // (GET /api/automations/{id}/executions, data = [ {monitorId, status, ...} ]).
+    static List<string> FinishedMonitorIds(Api api, string automationId)
+    {
+        JsonNode? result;
+        try { result = api.Call("GET", $"/api/automations/{Uri.EscapeDataString(automationId)}/executions"); }
+        catch (ApiError) { return new List<string>(); }
+        var records = result as JsonArray ?? result?["data"] as JsonArray ?? new JsonArray();
+        return records.Select(r => r?["monitorId"]?.ToString()).Where(m => !string.IsNullOrEmpty(m)).Select(m => m!).ToList();
+    }
+
     static List<string> ResolveMonitorIds(Api api, string automationId, int expected, int appearWait)
     {
         // Poll until the run(s) start and collect their monitorIds (accumulated across polls,
@@ -396,6 +422,8 @@ static class ComboBuilder
         while (true)
         {
             foreach (var mid in ActiveMonitorIds(api, automationId)) if (!seen.Contains(mid)) seen.Add(mid);
+            if (seen.Count < expected)
+                foreach (var mid in FinishedMonitorIds(api, automationId)) if (!seen.Contains(mid)) seen.Add(mid);
             if (seen.Count >= expected) return seen.GetRange(0, expected);
             if ((Now() - start) / 1000 >= appearWait) return seen;
             Console.WriteLine($"    waiting for the run to start... ({seen.Count}/{expected}) [{(Now() - start) / 1000}s]");
@@ -412,13 +440,13 @@ static class ComboBuilder
         var monitorIds = ResolveMonitorIds(api, automationId, expected, appearWait);
         if (monitorIds.Count == 0)
         {
-            Console.WriteLine($"  ERROR: no transfer started within {appearWait}s — the automation was created but nothing ran. Check GET /api/transfers?automationId={automationId}");
+            Console.WriteLine($"  ERROR: no transfer started within {appearWait}s - the automation was created but nothing ran. Check GET /api/transfers?automationId={automationId}");
             return 1;
         }
         var missing = expected - monitorIds.Count;
         if (missing > 0)
             Console.WriteLine($"  ERROR: only {monitorIds.Count} of {expected} transfer(s) started within {appearWait}s (raise APPEAR_WAIT if the devices are slow to pick the run up)");
-        Console.WriteLine($"  run started: {monitorIds.Count} transfer(s) — {string.Join(", ", monitorIds)}");
+        Console.WriteLine($"  run started: {monitorIds.Count} transfer(s) - {string.Join(", ", monitorIds)}");
         int failed = 0;
         foreach (var monitorId in monitorIds)
         {
@@ -440,7 +468,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-matching-many-now";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
 
         var api = new Api();
@@ -452,7 +483,7 @@ static class ComboBuilder
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule());
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             return WaitForRun(api, automationId!, pairs.Count);
         }
         catch (ApiError e) { Fail($"API error {e.Status}: {e.Message}"); return 1; }

@@ -16,6 +16,7 @@
 import json
 import os
 import sys
+from urllib.parse import quote
 import time
 from datetime import datetime
 
@@ -192,6 +193,21 @@ def now_iso():
 
 # ================================================================== devices
 
+def env_path_list(key):
+    """*_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]"""
+    value = env(key)
+    if value and value.startswith("["):
+        try:
+            items = json.loads(value)
+        except ValueError as exc:
+            sys.exit(f"{key} must be a JSON array of paths: {exc}")
+        if not isinstance(items, list):
+            sys.exit(f"{key} must be a JSON array of paths")
+        return [str(v).strip() for v in items if str(v).strip()]
+    return env_list(key)
+
+
 def _expand_paths(paths, count, paths_key, ids_key):
     """Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each."""
     if not paths:
@@ -210,7 +226,7 @@ def device_pairs():
     targets = env_list("TARGET_IDS")
     if not targets:
         sys.exit("missing required setting in .env: TARGET_IDS")
-    paths = _expand_paths(env_list("TARGET_PATHS"), len(targets), "TARGET_PATHS", "TARGET_IDS")
+    paths = _expand_paths(env_path_list("TARGET_PATHS"), len(targets), "TARGET_PATHS", "TARGET_IDS")
     return [(source, source_path, targets[i], paths[i]) for i in range(len(targets))]
 
 
@@ -287,6 +303,12 @@ def notify_events(prefix=None):
     return {e: True for e in names}
 
 
+def has_placeholder(value):
+    """Settings still holding the .env placeholders (XXX, example.com) are not real yet."""
+    text = value if isinstance(value, str) else json.dumps(value or {})
+    return "XXX" in text or "example.com" in text
+
+
 def ensure_integrations(api):
     """Create (or reuse) one workspace-wide integration per enabled ON_* toggle."""
     for toggle, category, prefix in INTEGRATIONS:
@@ -300,22 +322,29 @@ def ensure_integrations(api):
         name = env(f"{prefix}_NAME") or config.get("name") or f"builder-{provider}"
         config.setdefault("name", name)
 
-        # warn about missing required fields (the server saves it anyway, but it won't work)
+        # A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+        # being saved as an integration that cannot work.
+        if has_placeholder(config):
+            print(f"  {toggle}: skipped - {prefix}_CONFIG still has the placeholder value (XXX). "
+                  "Put your real settings in to turn it on.")
+            continue
         rules = api.call("GET", f"/api/integrations/rules/{provider}") or {}
         rule = rules.get(provider) or (next(iter(rules.values()), None) if rules else None)
         if not rule:
-            print(f"  ! {toggle}: unknown provider '{provider}' — check {prefix}_TYPE")
+            print(f"  ! {toggle}: unknown provider '{provider}' - check {prefix}_TYPE")
         else:
             missing = [f["id"] for f in rule.get("fields") or []
                        if f.get("required") and f["id"] not in config]
             if missing:
-                print(f"  ! {toggle}: {prefix}_CONFIG is missing required fields: "
-                      f"{', '.join(missing)} — the integration is saved but will not work")
+                print(f"  {toggle}: skipped - {prefix}_CONFIG is missing required fields: "
+                      f"{', '.join(missing)}. Add them to turn it on.")
+                continue
 
         # reuse an existing integration with the same type + name
         for item in api.call("GET", "/api/integrations", params={"category": category}) or []:
             if item.get("type") == provider and item.get("name") == name:
-                print(f"  {toggle}: {category}/{provider} '{name}' already exists, reused")
+                print(f"  {toggle}: {category}/{provider} '{name}' already exists, reused "
+                      f"({item.get('integrationId') or item.get('id')})")
                 break
         else:
             body = {"name": name, "type": provider, "category": category, "config": config,
@@ -346,6 +375,10 @@ def run_api_processor():
     config = {}
     if action == "http":
         config["url"] = require("RUN_API_URL")
+        if has_placeholder(config["url"]):
+            print(f"  ON_RUN_API: skipped - RUN_API_URL is still the example URL ({config['url']}). "
+                  "Put your own URL in to turn it on.")
+            return None
         config["method"] = env("RUN_API_METHOD", "POST").upper()
         body = env("RUN_API_BODY")
         if body:
@@ -394,6 +427,10 @@ def monitoring_processor():
         sys.exit("MONITORING_CONFIG must be a JSON object")
     name = env("MONITORING_NAME") or config.get("name") or f"builder-{provider}"
     config.setdefault("name", name)
+    if has_placeholder(config):
+        print("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). "
+              "Put your real settings in to turn it on.")
+        return None
     return {
         "category": "monitoring",
         "type": provider,
@@ -484,7 +521,7 @@ def wait_for(api, monitor_id, timeout, interval=3, heartbeat=15):
             last_state, last_change = state, now
         if changed or (now - last_beat) >= heartbeat:
             stalled = int(now - last_change)
-            note = (f"  — no progress for {stalled}s; check the target agent/connection"
+            note = (f"  - no progress for {stalled}s; check the target agent/connection"
                     if stalled >= 60 else "")
             print(f"    status: {STATUS.get(status, status)} ({percent}%)  "
                   f"[{int(now - start)}s elapsed]{note}")
@@ -493,7 +530,7 @@ def wait_for(api, monitor_id, timeout, interval=3, heartbeat=15):
             return detail
         time.sleep(interval)
     raise TimeoutError(f"transfer {monitor_id} did not finish within {timeout}s "
-                       "(still running — raise WAIT_TIMEOUT, or set WAIT=false to not wait)")
+                       "(still running - raise WAIT_TIMEOUT, or set WAIT=false to not wait)")
 
 
 # Non-transfer summary row kinds in the active list — skip these; a real transfer
@@ -516,6 +553,17 @@ def _active_monitor_ids(api, automation_id):
     return ids
 
 
+def _finished_monitor_ids(api, automation_id):
+    """A run that already finished has left the active list; it is in the execution log instead
+    (GET /api/automations/{id}/executions, data = [ {monitorId, status, ...} ])."""
+    try:
+        result = api.call("GET", f"/api/automations/{quote(str(automation_id), safe='')}/executions")
+    except ApiError:
+        return []
+    records = result if isinstance(result, list) else (result or {}).get("data") or []
+    return [r.get("monitorId") for r in records if r.get("monitorId")]
+
+
 def resolve_monitor_ids(api, automation_id, expected, interval=3, appear_wait=120):
     """Poll until the run(s) start and collect their monitorIds (accumulated across
     polls, so a short transfer that finishes between polls is not missed)."""
@@ -526,6 +574,10 @@ def resolve_monitor_ids(api, automation_id, expected, interval=3, appear_wait=12
         for mid in _active_monitor_ids(api, automation_id):
             if mid not in seen:
                 seen.append(mid)
+        if len(seen) < expected:
+            for mid in _finished_monitor_ids(api, automation_id):
+                if mid not in seen:
+                    seen.append(mid)
         if len(seen) >= expected or time.time() >= deadline:
             return seen[:expected] if len(seen) >= expected else seen
         print(f"    waiting for the run to start... ({len(seen)}/{expected}) "
@@ -543,14 +595,14 @@ def wait_for_run(api, automation_id, expected):
     appear_wait = env_int("APPEAR_WAIT", 120)
     monitor_ids = resolve_monitor_ids(api, automation_id, expected, appear_wait=appear_wait)
     if not monitor_ids:
-        print(f"  ERROR: no transfer started within {appear_wait}s — the automation was created but "
+        print(f"  ERROR: no transfer started within {appear_wait}s - the automation was created but "
               f"nothing ran. Check with GET /api/transfers?automationId={automation_id}")
         return 1
     missing = expected - len(monitor_ids)
     if missing > 0:
         print(f"  ERROR: only {len(monitor_ids)} of {expected} transfer(s) started within "
               f"{appear_wait}s (raise APPEAR_WAIT if the devices are slow to pick the run up)")
-    print(f"  run started: {len(monitor_ids)} transfer(s) — {', '.join(monitor_ids)}")
+    print(f"  run started: {len(monitor_ids)} transfer(s) - {', '.join(monitor_ids)}")
     failed = 0
     for monitor_id in monitor_ids:
         detail = wait_for(api, monitor_id, env_int("WAIT_TIMEOUT", 3600))
@@ -574,7 +626,11 @@ def main():
 
     pairs = device_pairs()
     is_dir = env_bool("SOURCE_IS_DIR", True)
-    name = env("NAME") or "send-many-now-follow-up"
+    # Automation names must be unique in the workspace and at most 30 characters.
+    # Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+    name = env("NAME") or "builder-" + datetime.now().strftime("%y%m%d%H%M%S")
+    if len(name) > 30:
+        sys.exit(f"NAME must be 30 characters or fewer (got {len(name)}): {name}")
     options, integrity = file_options()
     processors = after_transfer_processors()
 
@@ -592,7 +648,7 @@ def main():
         body = automation_body(name, pairs, options, integrity, is_dir, build_schedule(), processors)
 
         automation_id = api.call("POST", "/api/automations", body)["automationId"]
-        print(f"automation created: {automation_id}")
+        print(f"automation created: {automation_id}  (name: {name})")
         sys.exit(wait_for_run(api, automation_id, len(pairs)))
 
     except ApiError as exc:

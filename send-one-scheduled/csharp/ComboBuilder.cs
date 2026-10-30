@@ -262,7 +262,13 @@ static class ComboBuilder
     // them the server falls back to its own default clock (12 pm UTC) and runs at the wrong hour.
     static Obj BuildSchedule()
     {
+        // 2026-11-02T09:00:00, local to SCHEDULE_TZ. A space instead of T is accepted; anything else
+        // would leave the clock fields empty and the server would pick its default time (12 pm UTC).
         var at = Require("SCHEDULE_AT");
+        int sp = at.IndexOf(' ');
+        if (sp >= 0) at = at.Substring(0, sp) + "T" + at.Substring(sp + 1);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(at, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$"))
+            Fail($"SCHEDULE_AT must look like 2026-11-02T09:00:00 (local to SCHEDULE_TZ, without Z or +09:00), got: {Env("SCHEDULE_AT")}");
         var sc = Ob("type", "none", "startDateType", "specific", "startDate", at, "timezone", Env("SCHEDULE_TZ", "Asia/Seoul"));
         foreach (var kv in ClockFrom(at)) sc[kv.Key] = kv.Value;
         return sc;
@@ -306,7 +312,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-one-scheduled";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
 
         var api = new Api();
@@ -318,7 +327,7 @@ static class ComboBuilder
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule());
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             Console.WriteLine($"  schedule: once at {Env("SCHEDULE_AT")}");
             return 0;
         }

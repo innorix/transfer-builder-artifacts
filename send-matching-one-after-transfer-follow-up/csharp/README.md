@@ -83,9 +83,9 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `/data/incoming` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-matching-one-after-transfer-follow-up` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `PREV_AUTOMATION_ID` | ✔ | — | The automation this one runs after |
-| `FLOW_ID` |  | — | Workflow ID shared by the chain (blank = generated) |
+| `FLOW_ID` |  | — | Workflow ID shared by the chain (blank = the previous automation's); the step is set to the previous one + 1 |
 | `SCHEDULE_TZ` |  | `Asia/Seoul` | Timezone of the automation |
 | `FILTER_EXT` |  | `exe,msi,bat` | Extension list for the Type Filter |
 | `FILTER_MODE` |  | `deny` | `allow` = only these pass · `deny` = these are blocked |

@@ -196,6 +196,21 @@ static class ComboBuilder
 
     // ============================================================== devices
     // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+    // *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    //   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+    static List<string> EnvPathList(string key)
+    {
+        var v = Env(key);
+        if (v != null && v.StartsWith("["))
+        {
+            JsonArray? list = null;
+            try { list = JsonNode.Parse(v) as JsonArray; } catch (Exception e) { Fail($"{key} must be a JSON array of paths: {e.Message}"); }
+            if (list == null) Fail($"{key} must be a JSON array of paths");
+            return list!.Select(x => x?.ToString().Trim() ?? "").Where(x => x.Length > 0).ToList();
+        }
+        return EnvList(key);
+    }
+
     static List<string> ExpandPaths(List<string> paths, int count, string pathsKey, string idsKey)
     {
         if (paths.Count == 0) Fail($"{pathsKey} is required (one path, or one per {idsKey})");
@@ -211,7 +226,7 @@ static class ComboBuilder
         string target = Require("TARGET_ID"), targetPath = Require("TARGET_PATH");
         var sources = EnvList("SOURCE_IDS");
         if (sources.Count == 0) Fail("missing required setting in .env: SOURCE_IDS");
-        var paths = ExpandPaths(EnvList("SOURCE_PATHS"), sources.Count, "SOURCE_PATHS", "SOURCE_IDS");
+        var paths = ExpandPaths(EnvPathList("SOURCE_PATHS"), sources.Count, "SOURCE_PATHS", "SOURCE_IDS");
         var pairs = new List<string[]>();
         for (int i = 0; i < sources.Count; i++) pairs.Add(new[] { sources[i], paths[i], target, targetPath });
         return pairs;
@@ -311,7 +326,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "collect-many-on-request";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
 
         var api = new Api();
@@ -329,11 +347,11 @@ static class ComboBuilder
             body["code"] = code; body["apiKey"] = apiKey;
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             var triggerBase = Env("INNORIX_TRIGGER_BASE_URL", api.Base)!.TrimEnd('/');
             var url = $"{triggerBase}/command/{body["code"]}";
             Console.WriteLine($"  endpoint URL : {url}");
-            Console.WriteLine($"  x-api-key    : {body["apiKey"]}   (secret — anyone with it can start this transfer)");
+            Console.WriteLine($"  x-api-key    : {body["apiKey"]}   (secret - anyone with it can start this transfer)");
             if (EnvBool("FIRE_TRIGGER"))
             {
                 var (st, bd) = api.Send("POST", url, new() { ["x-api-key"] = body["apiKey"]!.ToString()! }, null);

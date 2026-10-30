@@ -171,6 +171,19 @@ function plainPath(rawPath) {
 
 // ================================================================== devices
 // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+// *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+//   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+function envPathList(key) {
+  const v = env(key);
+  if (v && v.startsWith('[')) {
+    let list;
+    try { list = JSON.parse(v); } catch (e) { fail(`${key} must be a JSON array of paths: ${e.message}`); }
+    if (!Array.isArray(list)) fail(`${key} must be a JSON array of paths`);
+    return list.map((x) => String(x).trim()).filter(Boolean);
+  }
+  return envList(key);
+}
+
 function expandPaths(paths, count, pathsKey, idsKey) {
   if (!paths.length) fail(`${pathsKey} is required (one path, or one per ${idsKey})`);
   if (paths.length === 1) return Array(count).fill(paths[0]);
@@ -183,7 +196,7 @@ function devicePairs() {
   const target = require_('TARGET_ID'), targetPath = require_('TARGET_PATH');
   const sources = envList('SOURCE_IDS');
   if (!sources.length) fail('missing required setting in .env: SOURCE_IDS');
-  const paths = expandPaths(envList('SOURCE_PATHS'), sources.length, 'SOURCE_PATHS', 'SOURCE_IDS');
+  const paths = expandPaths(envPathList('SOURCE_PATHS'), sources.length, 'SOURCE_PATHS', 'SOURCE_IDS');
   return sources.map((s, i) => [s, paths[i], target, targetPath]);
 }
 
@@ -234,7 +247,7 @@ function fileOptions() {
   const minMb = envFloat('FILTER_MIN_MB'), maxMb = envFloat('FILTER_MAX_MB');
   if (minMb !== null) {
     fo.fileSize = { size: Math.round(minMb * 1024 * 1024), over: true, equal: true };
-    if (maxMb !== null) console.log(`  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB (${minMb}MB) is applied and FILTER_MAX_MB (${maxMb}MB) is IGNORED, so larger files will be transferred`);
+    if (maxMb !== null) console.log(`  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB (${minMb}MB) is applied and FILTER_MAX_MB (${maxMb}MB) is IGNORED, so larger files will be transferred`);
   } else if (maxMb !== null) {
     fo.fileSize = { size: Math.round(maxMb * 1024 * 1024), over: false, equal: true };
   }
@@ -263,7 +276,12 @@ function clockFrom(stamp) {
 // Scheduled: one run at SCHEDULE_AT. The clock fields must travel with startDate: without
 // them the server falls back to its own default clock (12 pm UTC) and runs at the wrong hour.
 function buildSchedule() {
-  const at = require_('SCHEDULE_AT');
+  // 2026-11-02T09:00:00, local to SCHEDULE_TZ. A space instead of T is accepted; anything else
+  // would leave the clock fields empty and the server would pick its default time (12 pm UTC).
+  const at = require_('SCHEDULE_AT').replace(' ', 'T');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(at)) {
+    fail(`SCHEDULE_AT must look like 2026-11-02T09:00:00 (local to SCHEDULE_TZ, without Z or +09:00), got: ${env('SCHEDULE_AT')}`);
+  }
   return { type: 'none', startDateType: 'specific', startDate: at, timezone: env('SCHEDULE_TZ', 'Asia/Seoul'), ...clockFrom(at) };
 }
 
@@ -298,12 +316,20 @@ function automationBody(name, pairs, options, integrity, isDir, schedule) {
 }
 
 // ================================================================== main
+function runStamp() {
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).slice(-2)}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function main() {
   loadEnvFile(process.argv[2] || path.join(__dirname, '.env'));
 
   const pairs = devicePairs();
   const isDir = envBool('SOURCE_IS_DIR', true);
-  const name = env('NAME') || 'collect-matching-many-scheduled';
+  // Automation names must be unique in the workspace and at most 30 characters.
+  // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+  const name = env('NAME') || `builder-${runStamp()}`;
+  if (name.length > 30) fail(`NAME must be 30 characters or fewer (got ${name.length}): ${name}`);
   const { options, integrity } = fileOptions();
 
   const api = await new Api().init();
@@ -314,7 +340,7 @@ async function main() {
     const body = automationBody(name, pairs, options, integrity, isDir, buildSchedule());
 
     const automationId = (await api.call('POST', '/api/automations', body)).automationId;
-    console.log(`automation created: ${automationId}`);
+    console.log(`automation created: ${automationId}  (name: ${name})`);
     console.log(`  schedule: once at ${env('SCHEDULE_AT')}`);
   } catch (e) {
     if (e instanceof ApiError) fail(`API error ${e.status}: ${e.message}`);

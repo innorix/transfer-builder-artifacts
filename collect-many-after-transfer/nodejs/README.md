@@ -113,13 +113,13 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `INNORIX_API_KEY` | ✔ (or token / login) | — | User API key, sent as `x-api-key` (or set `INNORIX_ACCESS_TOKEN`, or `INNORIX_EMAIL` + `INNORIX_PASSWORD`) |
 | `INNORIX_WORKSPACE_ID` |  | — | Workspace to act in |
 | `SOURCE_IDS` | ✔ | `<deviceId>,<deviceId>,<deviceId>` | Source device IDs, comma separated |
-| `SOURCE_PATHS` | ✔ | `C:/data/out,/data/out,/data/out` | One path for every source, or one per source in the same order |
+| `SOURCE_PATHS` | ✔ | `C:/data/out,/data/out,/data/out` | One path for every source, or one per source in the same order (a JSON array such as `["C:/Data, 2026/in","/data/in"]` when a path contains a comma) |
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `C:/collect` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `collect-many-after-transfer` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `PREV_AUTOMATION_ID` | ✔ | — | The automation this one runs after |
-| `FLOW_ID` |  | — | Workflow ID shared by the chain (blank = generated) |
+| `FLOW_ID` |  | — | Workflow ID shared by the chain (blank = the previous automation's); the step is set to the previous one + 1 |
 | `SCHEDULE_TZ` |  | `Asia/Seoul` | Timezone of the automation |
 | `SAVE_PATH` |  | `root` | `root` (no subfolder) · `date` (run-date subfolder) · `device` (subfolder per source device name) |
 | `DUPLICATE_ACTION` |  | `overwrite` | `overwrite` · `rename` · `skip` when the target has a file with the same name |
@@ -139,7 +139,7 @@ Before execution, review any enabled options, including message notifications, v
 
 When an option such as `ON_MESSAGE` or `ON_VIRUS_SCAN` is enabled, the program may create or reuse a workspace-level integration. Provider-specific configuration may be required. Check the corresponding `*_CONFIG` value and consult the provider's requirements; the API endpoint `GET /api/integrations/rules/{type}` lists required integration fields.
 
-Do not assume that `{}` is sufficient for an enabled integration. If required fields are missing, the program may report a warning and the integration may be saved without working correctly.
+Do not assume that `{}` is sufficient for an enabled integration. If required fields are missing, or a `*_CONFIG` still has a placeholder such as `XXX`, the program skips that follow-up for this run and prints why; the transfer itself still runs.
 
 **Review these settings before running the program.** Depending on the configuration, it may create or reuse workspace-level integrations, create an automation, start an immediate operation, or set up a scheduled or externally triggered operation.
 

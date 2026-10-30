@@ -351,7 +351,7 @@ public class ComboBuilder {
         Double minMb = envDouble("FILTER_MIN_MB"), maxMb = envDouble("FILTER_MAX_MB");
         if (minMb != null) {
             fo.put("fileSize", obj("size", (long) (minMb * 1024 * 1024), "over", true, "equal", true));
-            if (maxMb != null) System.out.println("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB ("
+            if (maxMb != null) System.out.println("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB ("
                     + minMb + "MB) is applied and FILTER_MAX_MB (" + maxMb + "MB) is IGNORED, so larger files will be transferred");
         } else if (maxMb != null) {
             fo.put("fileSize", obj("size", (long) (maxMb * 1024 * 1024), "over", false, "equal", true));
@@ -417,6 +417,12 @@ public class ComboBuilder {
         return m;
     }
 
+    // Settings still holding the .env placeholders (XXX, example.com) are not real yet.
+    static boolean hasPlaceholder(Object value) {
+        String text = value instanceof String ? (String) value : Json.write(value);
+        return text.contains("XXX") || text.contains("example.com");
+    }
+
     static void ensureIntegrations(Api api) {
         for (String[] row : INTEGRATIONS) {
             String toggle = row[0], category = row[1], prefix = row[2];
@@ -428,19 +434,27 @@ public class ComboBuilder {
             if (name == null) name = config.get("name") != null ? config.get("name").toString() : "builder-" + provider;
             config.putIfAbsent("name", name);
 
-            // warn about missing required fields (the server saves it anyway, but it won't work)
+            // A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+            // being saved as an integration that cannot work.
+            if (hasPlaceholder(config)) {
+                System.out.println("  " + toggle + ": skipped - " + prefix + "_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+                continue;
+            }
             Map<String, Object> rules = asMap(api.call("GET", "/api/integrations/rules/" + provider));
             Object rule = rules.get(provider);
             if (rule == null && !rules.isEmpty()) rule = rules.values().iterator().next();
-            if (rule == null) System.out.println("  ! " + toggle + ": unknown provider '" + provider + "' — check " + prefix + "_TYPE");
+            if (rule == null) System.out.println("  ! " + toggle + ": unknown provider '" + provider + "' - check " + prefix + "_TYPE");
             else {
                 List<String> missing = new ArrayList<>();
                 for (Object f : asList(asMap(rule).get("fields"))) {
                     Map<String, Object> fm = asMap(f);
                     if (Boolean.TRUE.equals(fm.get("required")) && !config.containsKey(asStr(fm.get("id")))) missing.add(asStr(fm.get("id")));
                 }
-                if (!missing.isEmpty()) System.out.println("  ! " + toggle + ": " + prefix + "_CONFIG is missing required fields: "
-                        + String.join(", ", missing) + " — the integration is saved but will not work");
+                if (!missing.isEmpty()) {
+                    System.out.println("  " + toggle + ": skipped - " + prefix + "_CONFIG is missing required fields: "
+                            + String.join(", ", missing) + ". Add them to turn it on.");
+                    continue;
+                }
             }
 
             // reuse an existing integration with the same type + name
@@ -449,7 +463,8 @@ public class ComboBuilder {
             for (Object it : asList(api.call("GET", "/api/integrations", null, q))) {
                 Map<String, Object> im = asMap(it);
                 if (provider.equals(asStr(im.get("type"))) && name.equals(asStr(im.get("name")))) {
-                    System.out.println("  " + toggle + ": " + category + "/" + provider + " '" + name + "' already exists, reused");
+                    Object existingId = im.get("integrationId") != null ? im.get("integrationId") : im.get("id");
+                    System.out.println("  " + toggle + ": " + category + "/" + provider + " '" + name + "' already exists, reused (" + existingId + ")");
                     reused = true; break;
                 }
             }
@@ -476,6 +491,10 @@ public class ComboBuilder {
         Map<String, Object> config = new LinkedHashMap<>();
         if (action.equals("http")) {
             config.put("url", require("RUN_API_URL"));
+            if (hasPlaceholder(config.get("url"))) {
+                System.out.println("  ON_RUN_API: skipped - RUN_API_URL is still the example URL (" + config.get("url") + "). Put your own URL in to turn it on.");
+                return null;
+            }
             config.put("method", env("RUN_API_METHOD", "POST").toUpperCase());
             String body = env("RUN_API_BODY");
             if (body != null && !body.isEmpty()) {
@@ -514,6 +533,10 @@ public class ComboBuilder {
         String name = env("MONITORING_NAME");
         if (name == null) name = config.get("name") != null ? config.get("name").toString() : "builder-" + provider;
         config.putIfAbsent("name", name);
+        if (hasPlaceholder(config)) {
+            System.out.println("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+            return null;
+        }
         return obj("category", "monitoring", "type", provider, "name", name, "config", config,
                 "notificationConfig", obj("events", notifyEvents("MONITORING")));
     }
@@ -538,7 +561,11 @@ public class ComboBuilder {
     // Scheduled: one run at SCHEDULE_AT. The clock fields must travel with startDate: without
     // them the server falls back to its own default clock (12 pm UTC) and runs at the wrong hour.
     static Map<String, Object> buildSchedule() {
-        String at = require("SCHEDULE_AT");
+        // 2026-11-02T09:00:00, local to SCHEDULE_TZ. A space instead of T is accepted; anything else
+        // would leave the clock fields empty and the server would pick its default time (12 pm UTC).
+        String at = require("SCHEDULE_AT").replaceFirst(" ", "T");
+        if (!at.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?"))
+            fail("SCHEDULE_AT must look like 2026-11-02T09:00:00 (local to SCHEDULE_TZ, without Z or +09:00), got: " + env("SCHEDULE_AT"));
         Map<String, Object> sc = obj("type", "none", "startDateType", "specific", "startDate", at, "timezone", env("SCHEDULE_TZ", "Asia/Seoul"));
         sc.putAll(clockFrom(at));
         return sc;
@@ -582,7 +609,10 @@ public class ComboBuilder {
 
         List<String[]> pairs = devicePairs();
         boolean isDir = envBool("SOURCE_IS_DIR", true);
-        String name = env("NAME", "send-matching-one-scheduled-follow-up");
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        String name = env("NAME", "builder-" + new java.text.SimpleDateFormat("yyMMddHHmmss").format(new java.util.Date()));
+        if (name.length() > 30) fail("NAME must be 30 characters or fewer (got " + name.length() + "): " + name);
         Object[] fo = fileOptions();
         @SuppressWarnings("unchecked") Map<String, Object> options = (Map<String, Object>) fo[0];
         boolean integrity = (Boolean) fo[1];
@@ -600,7 +630,7 @@ public class ComboBuilder {
             Map<String, Object> body = automationBody(name, pairs, options, integrity, isDir, buildSchedule(), processors);
 
             String automationId = asStr(asMap(api.call("POST", "/api/automations", body, null)).get("automationId"));
-            System.out.println("automation created: " + automationId);
+            System.out.println("automation created: " + automationId + "  (name: " + name + ")");
             System.out.println("  schedule: once at " + env("SCHEDULE_AT"));
         } catch (ApiError e) {
             fail("API error " + e.status + ": " + e.getMessage());

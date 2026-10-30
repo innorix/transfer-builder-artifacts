@@ -187,6 +187,21 @@ def plain_path(raw_path):
 
 # ================================================================== devices
 
+def env_path_list(key):
+    """*_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]"""
+    value = env(key)
+    if value and value.startswith("["):
+        try:
+            items = json.loads(value)
+        except ValueError as exc:
+            sys.exit(f"{key} must be a JSON array of paths: {exc}")
+        if not isinstance(items, list):
+            sys.exit(f"{key} must be a JSON array of paths")
+        return [str(v).strip() for v in items if str(v).strip()]
+    return env_list(key)
+
+
 def _expand_paths(paths, count, paths_key, ids_key):
     """Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each."""
     if not paths:
@@ -205,7 +220,7 @@ def device_pairs():
     targets = env_list("TARGET_IDS")
     if not targets:
         sys.exit("missing required setting in .env: TARGET_IDS")
-    paths = _expand_paths(env_list("TARGET_PATHS"), len(targets), "TARGET_PATHS", "TARGET_IDS")
+    paths = _expand_paths(env_path_list("TARGET_PATHS"), len(targets), "TARGET_PATHS", "TARGET_IDS")
     return [(source, source_path, targets[i], paths[i]) for i in range(len(targets))]
 
 
@@ -282,6 +297,12 @@ def notify_events(prefix=None):
     return {e: True for e in names}
 
 
+def has_placeholder(value):
+    """Settings still holding the .env placeholders (XXX, example.com) are not real yet."""
+    text = value if isinstance(value, str) else json.dumps(value or {})
+    return "XXX" in text or "example.com" in text
+
+
 def ensure_integrations(api):
     """Create (or reuse) one workspace-wide integration per enabled ON_* toggle."""
     for toggle, category, prefix in INTEGRATIONS:
@@ -295,22 +316,29 @@ def ensure_integrations(api):
         name = env(f"{prefix}_NAME") or config.get("name") or f"builder-{provider}"
         config.setdefault("name", name)
 
-        # warn about missing required fields (the server saves it anyway, but it won't work)
+        # A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+        # being saved as an integration that cannot work.
+        if has_placeholder(config):
+            print(f"  {toggle}: skipped - {prefix}_CONFIG still has the placeholder value (XXX). "
+                  "Put your real settings in to turn it on.")
+            continue
         rules = api.call("GET", f"/api/integrations/rules/{provider}") or {}
         rule = rules.get(provider) or (next(iter(rules.values()), None) if rules else None)
         if not rule:
-            print(f"  ! {toggle}: unknown provider '{provider}' — check {prefix}_TYPE")
+            print(f"  ! {toggle}: unknown provider '{provider}' - check {prefix}_TYPE")
         else:
             missing = [f["id"] for f in rule.get("fields") or []
                        if f.get("required") and f["id"] not in config]
             if missing:
-                print(f"  ! {toggle}: {prefix}_CONFIG is missing required fields: "
-                      f"{', '.join(missing)} — the integration is saved but will not work")
+                print(f"  {toggle}: skipped - {prefix}_CONFIG is missing required fields: "
+                      f"{', '.join(missing)}. Add them to turn it on.")
+                continue
 
         # reuse an existing integration with the same type + name
         for item in api.call("GET", "/api/integrations", params={"category": category}) or []:
             if item.get("type") == provider and item.get("name") == name:
-                print(f"  {toggle}: {category}/{provider} '{name}' already exists, reused")
+                print(f"  {toggle}: {category}/{provider} '{name}' already exists, reused "
+                      f"({item.get('integrationId') or item.get('id')})")
                 break
         else:
             body = {"name": name, "type": provider, "category": category, "config": config,
@@ -341,6 +369,10 @@ def run_api_processor():
     config = {}
     if action == "http":
         config["url"] = require("RUN_API_URL")
+        if has_placeholder(config["url"]):
+            print(f"  ON_RUN_API: skipped - RUN_API_URL is still the example URL ({config['url']}). "
+                  "Put your own URL in to turn it on.")
+            return None
         config["method"] = env("RUN_API_METHOD", "POST").upper()
         body = env("RUN_API_BODY")
         if body:
@@ -389,6 +421,10 @@ def monitoring_processor():
         sys.exit("MONITORING_CONFIG must be a JSON object")
     name = env("MONITORING_NAME") or config.get("name") or f"builder-{provider}"
     config.setdefault("name", name)
+    if has_placeholder(config):
+        print("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). "
+              "Put your real settings in to turn it on.")
+        return None
     return {
         "category": "monitoring",
         "type": provider,
@@ -418,7 +454,18 @@ def _clock_from(stamp):
 def build_schedule():
     """Scheduled: one run at SCHEDULE_AT. The clock fields must be sent as well: with only
     startDate the server falls back to its default clock (12 pm UTC) and runs at the wrong hour."""
-    at = require("SCHEDULE_AT")
+    # 2026-11-02T09:00:00, local to SCHEDULE_TZ. A space instead of T is accepted; anything else
+    # would leave the clock fields empty and the server would pick its default time (12 pm UTC).
+    at = require("SCHEDULE_AT").replace(" ", "T", 1)
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"):
+        try:
+            datetime.strptime(at, fmt)
+            break
+        except ValueError:
+            pass
+    else:
+        sys.exit("SCHEDULE_AT must look like 2026-11-02T09:00:00 (local to SCHEDULE_TZ, "
+                 f"without Z or +09:00), got: {env('SCHEDULE_AT')}")
     return {"type": "none", "startDateType": "specific",
             "startDate": at, "timezone": env("SCHEDULE_TZ", "Asia/Seoul"), **_clock_from(at)}
 
@@ -476,7 +523,11 @@ def main():
 
     pairs = device_pairs()
     is_dir = env_bool("SOURCE_IS_DIR", True)
-    name = env("NAME") or "send-many-scheduled-follow-up"
+    # Automation names must be unique in the workspace and at most 30 characters.
+    # Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+    name = env("NAME") or "builder-" + datetime.now().strftime("%y%m%d%H%M%S")
+    if len(name) > 30:
+        sys.exit(f"NAME must be 30 characters or fewer (got {len(name)}): {name}")
     options, integrity = file_options()
     processors = after_transfer_processors()
 
@@ -494,7 +545,7 @@ def main():
         body = automation_body(name, pairs, options, integrity, is_dir, build_schedule(), processors)
 
         automation_id = api.call("POST", "/api/automations", body)["automationId"]
-        print(f"automation created: {automation_id}")
+        print(f"automation created: {automation_id}  (name: {name})")
         print(f"  schedule: once at {env('SCHEDULE_AT')}")
 
     except ApiError as exc:

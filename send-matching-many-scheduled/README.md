@@ -41,7 +41,7 @@ Tick these off first. Everything below is done in the INNORIX Platform console (
    | Python | Python 3.8+ and `pip install requests` |
    | Node.js | Node.js 18+ (no packages to install) |
    | Java | Java 11+ (no build tool needed) |
-   | C# | .NET 8 SDK |
+   | C# | .NET 8 SDK or later |
 
 ---
 
@@ -83,7 +83,7 @@ These are the parts of that file that matter for this example (the full file als
 #   INNORIX_ACCESS_TOKEN  short-lived JWT          -> sent as Authorization: Bearer
 #   INNORIX_EMAIL + INNORIX_PASSWORD               -> the script logs in for a token
 INNORIX_API_KEY=
-# INNORIX_WORKSPACE_ID=
+INNORIX_WORKSPACE_ID=          # Workspace ID (Developer dialog, next to the API key)
 
 # ── Devices ─────────────────────────────────────────────────────────────
 # Use each device's deviceId (in the product: Devices -> select the device -> the ID at the top-right).
@@ -91,8 +91,9 @@ SOURCE_ID=<deviceId>
 SOURCE_PATH=C:/data/out
 TARGET_IDS=<deviceId>,<deviceId>,<deviceId>   # every target device, comma separated
 TARGET_PATHS=C:/incoming,/data/incoming,/data/incoming   # one path for every target, or one per target in the same order
+# TARGET_PATHS=["C:/Data, 2026/in","/data/incoming"]   # JSON array form when a path contains a comma
 SOURCE_IS_DIR=true            # false when the source path is a single file
-NAME=send-matching-many-scheduled
+NAME=                         # automation name: unique in the workspace, 30 characters max (blank = builder-<yymmddHHMMSS>, new every run)
 
 # ── When it runs ────────────────────────────────────────────────────────
 # Once, at a specific date and time (local to SCHEDULE_TZ).
@@ -116,7 +117,7 @@ INTEGRITY=true                # verify each file after the transfer
 | Key | Put here | Where to find it |
 |---|---|---|
 | `INNORIX_API_KEY` | Your personal API key | Console → profile menu (bottom-left) → **Developer** |
-| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Uncomment and set it if your account has more than one workspace |
+| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Set it if your account has more than one workspace |
 | `SOURCE_ID` | The source device ID | Console → **Devices** → select device → ID at top-right |
 | `TARGET_IDS` | All target device IDs, comma-separated | Same place, one per target |
 | `SOURCE_PATH` | Folder on the source device | Any existing folder; use `/` even on Windows |
@@ -165,13 +166,13 @@ To use a different `.env`, pass its path: `python combo_builder.py path/to/other
 
 ```text
 [send-matching-many-scheduled]  3 device pair(s)
-automation created: A2025…
+automation created: A2025…  (name: builder-261030…)
   schedule: once at 2026-11-02T09:00:00
 ```
 
 ### Confirm the result
 
-1. **Right away, in the console:** open **Automations**; `send-matching-many-scheduled` is listed with its next run at the time you set. If the time or day looks wrong, `SCHEDULE_TZ` does not match the zone you meant.
+1. **Right away, in the console:** open **Automations**; the new automation (`builder-<yymmddHHMMSS>`, or your `NAME`) is listed with its next run at the time you set. If the time or day looks wrong, `SCHEDULE_TZ` does not match the zone you meant.
 2. **At the scheduled time:** the run appears under **Transfers**, then **History** once complete.
 3. **Files arrived:** the files are in `TARGET_PATHS` on **every** target device. Files that matched the deny list (`.exe`, `.msi`, `.bat`) are *not* there.
 4. **Afterwards:** the automation stays in **Automations** but will not run again. Delete it, or edit its schedule in the console.

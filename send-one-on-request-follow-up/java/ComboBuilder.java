@@ -397,6 +397,12 @@ public class ComboBuilder {
         return m;
     }
 
+    // Settings still holding the .env placeholders (XXX, example.com) are not real yet.
+    static boolean hasPlaceholder(Object value) {
+        String text = value instanceof String ? (String) value : Json.write(value);
+        return text.contains("XXX") || text.contains("example.com");
+    }
+
     static void ensureIntegrations(Api api) {
         for (String[] row : INTEGRATIONS) {
             String toggle = row[0], category = row[1], prefix = row[2];
@@ -408,19 +414,27 @@ public class ComboBuilder {
             if (name == null) name = config.get("name") != null ? config.get("name").toString() : "builder-" + provider;
             config.putIfAbsent("name", name);
 
-            // warn about missing required fields (the server saves it anyway, but it won't work)
+            // A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+            // being saved as an integration that cannot work.
+            if (hasPlaceholder(config)) {
+                System.out.println("  " + toggle + ": skipped - " + prefix + "_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+                continue;
+            }
             Map<String, Object> rules = asMap(api.call("GET", "/api/integrations/rules/" + provider));
             Object rule = rules.get(provider);
             if (rule == null && !rules.isEmpty()) rule = rules.values().iterator().next();
-            if (rule == null) System.out.println("  ! " + toggle + ": unknown provider '" + provider + "' — check " + prefix + "_TYPE");
+            if (rule == null) System.out.println("  ! " + toggle + ": unknown provider '" + provider + "' - check " + prefix + "_TYPE");
             else {
                 List<String> missing = new ArrayList<>();
                 for (Object f : asList(asMap(rule).get("fields"))) {
                     Map<String, Object> fm = asMap(f);
                     if (Boolean.TRUE.equals(fm.get("required")) && !config.containsKey(asStr(fm.get("id")))) missing.add(asStr(fm.get("id")));
                 }
-                if (!missing.isEmpty()) System.out.println("  ! " + toggle + ": " + prefix + "_CONFIG is missing required fields: "
-                        + String.join(", ", missing) + " — the integration is saved but will not work");
+                if (!missing.isEmpty()) {
+                    System.out.println("  " + toggle + ": skipped - " + prefix + "_CONFIG is missing required fields: "
+                            + String.join(", ", missing) + ". Add them to turn it on.");
+                    continue;
+                }
             }
 
             // reuse an existing integration with the same type + name
@@ -429,7 +443,8 @@ public class ComboBuilder {
             for (Object it : asList(api.call("GET", "/api/integrations", null, q))) {
                 Map<String, Object> im = asMap(it);
                 if (provider.equals(asStr(im.get("type"))) && name.equals(asStr(im.get("name")))) {
-                    System.out.println("  " + toggle + ": " + category + "/" + provider + " '" + name + "' already exists, reused");
+                    Object existingId = im.get("integrationId") != null ? im.get("integrationId") : im.get("id");
+                    System.out.println("  " + toggle + ": " + category + "/" + provider + " '" + name + "' already exists, reused (" + existingId + ")");
                     reused = true; break;
                 }
             }
@@ -456,6 +471,10 @@ public class ComboBuilder {
         Map<String, Object> config = new LinkedHashMap<>();
         if (action.equals("http")) {
             config.put("url", require("RUN_API_URL"));
+            if (hasPlaceholder(config.get("url"))) {
+                System.out.println("  ON_RUN_API: skipped - RUN_API_URL is still the example URL (" + config.get("url") + "). Put your own URL in to turn it on.");
+                return null;
+            }
             config.put("method", env("RUN_API_METHOD", "POST").toUpperCase());
             String body = env("RUN_API_BODY");
             if (body != null && !body.isEmpty()) {
@@ -494,6 +513,10 @@ public class ComboBuilder {
         String name = env("MONITORING_NAME");
         if (name == null) name = config.get("name") != null ? config.get("name").toString() : "builder-" + provider;
         config.putIfAbsent("name", name);
+        if (hasPlaceholder(config)) {
+            System.out.println("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+            return null;
+        }
         return obj("category", "monitoring", "type", provider, "name", name, "config", config,
                 "notificationConfig", obj("events", notifyEvents("MONITORING")));
     }
@@ -550,7 +573,10 @@ public class ComboBuilder {
 
         List<String[]> pairs = devicePairs();
         boolean isDir = envBool("SOURCE_IS_DIR", true);
-        String name = env("NAME", "send-one-on-request-follow-up");
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        String name = env("NAME", "builder-" + new java.text.SimpleDateFormat("yyMMddHHmmss").format(new java.util.Date()));
+        if (name.length() > 30) fail("NAME must be 30 characters or fewer (got " + name.length() + "): " + name);
         Object[] fo = fileOptions();
         @SuppressWarnings("unchecked") Map<String, Object> options = (Map<String, Object>) fo[0];
         boolean integrity = (Boolean) fo[1];
@@ -574,11 +600,11 @@ public class ComboBuilder {
             body.put("code", code); body.put("apiKey", apiKey);
 
             String automationId = asStr(asMap(api.call("POST", "/api/automations", body, null)).get("automationId"));
-            System.out.println("automation created: " + automationId);
+            System.out.println("automation created: " + automationId + "  (name: " + name + ")");
             String triggerBase = env("INNORIX_TRIGGER_BASE_URL", api.base).replaceAll("/+$", "");
             String url = triggerBase + "/command/" + body.get("code");
             System.out.println("  endpoint URL : " + url);
-            System.out.println("  x-api-key    : " + body.get("apiKey") + "   (secret — anyone with it can start this transfer)");
+            System.out.println("  x-api-key    : " + body.get("apiKey") + "   (secret - anyone with it can start this transfer)");
             if (envBool("FIRE_TRIGGER", false)) {
                 Map<String, String> h = new HashMap<>(); h.put("x-api-key", asStr(body.get("apiKey")));
                 HttpResponse<String> r = api.send("POST", url, h, null);

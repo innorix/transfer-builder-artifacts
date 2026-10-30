@@ -81,9 +81,9 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `SOURCE_ID` | ✔ | `<deviceId>` | Source device ID |
 | `SOURCE_PATH` | ✔ | `C:/data/out` | Path on the source device |
 | `TARGET_IDS` | ✔ | `<deviceId>,<deviceId>,<deviceId>` | Target device IDs, comma separated |
-| `TARGET_PATHS` | ✔ | `C:/incoming,/data/incoming,/data/incoming` | One path for every target, or one per target in the same order |
+| `TARGET_PATHS` | ✔ | `C:/incoming,/data/incoming,/data/incoming` | One path for every target, or one per target in the same order (a JSON array such as `["C:/Data, 2026/in","/data/in"]` when a path contains a comma) |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-matching-many-on-request` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `FIRE_TRIGGER` |  | `false` | `true` calls the trigger URL once right after creating it |
 | `SCHEDULE_TZ` |  | `Asia/Seoul` | Timezone of the automation |
 | `FILTER_EXT` |  | `exe,msi,bat` | Extension list for the Type Filter |

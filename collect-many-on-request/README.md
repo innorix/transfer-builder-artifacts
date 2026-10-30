@@ -41,7 +41,7 @@ Tick these off first. Everything below is done in the INNORIX Platform console (
    | Python | Python 3.8+ and `pip install requests` |
    | Node.js | Node.js 18+ (no packages to install) |
    | Java | Java 11+ (no build tool needed) |
-   | C# | .NET 8 SDK |
+   | C# | .NET 8 SDK or later |
 
 ---
 
@@ -83,16 +83,17 @@ These are the parts of that file that matter for this example (the full file als
 #   INNORIX_ACCESS_TOKEN  short-lived JWT          -> sent as Authorization: Bearer
 #   INNORIX_EMAIL + INNORIX_PASSWORD               -> the script logs in for a token
 INNORIX_API_KEY=
-# INNORIX_WORKSPACE_ID=
+INNORIX_WORKSPACE_ID=          # Workspace ID (Developer dialog, next to the API key)
 
 # ── Devices ─────────────────────────────────────────────────────────────
 # Use each device's deviceId (in the product: Devices -> select the device -> the ID at the top-right).
 SOURCE_IDS=<deviceId>,<deviceId>,<deviceId>   # every source device, comma separated
 SOURCE_PATHS=C:/data/out,/data/out,/data/out   # one path for every source, or one per source in the same order
+# SOURCE_PATHS=["C:/Data, 2026/in","/data/incoming"]   # JSON array form when a path contains a comma
 TARGET_ID=<deviceId>
 TARGET_PATH=C:/collect
 SOURCE_IS_DIR=true            # false when the source path is a single file
-NAME=collect-many-on-request
+NAME=                         # automation name: unique in the workspace, 30 characters max (blank = builder-<yymmddHHMMSS>, new every run)
 
 # ── When it runs ────────────────────────────────────────────────────────
 # On an external request: the script prints the trigger URL and its x-api-key.
@@ -112,7 +113,7 @@ INTEGRITY=true                # verify each file after the transfer
 | Key | Put here | Where to find it |
 |---|---|---|
 | `INNORIX_API_KEY` | Your personal API key | Console → profile menu (bottom-left) → **Developer** |
-| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Uncomment and set it if your account has more than one workspace |
+| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Set it if your account has more than one workspace |
 | `SOURCE_IDS` | All source device IDs, comma-separated | Console → **Devices** → select device → ID at top-right |
 | `TARGET_ID` | The collecting device's ID | Same place |
 | `SOURCE_PATHS` | One folder read on every source, or one per source | Must exist on each source; same order as `SOURCE_IDS` |
@@ -158,9 +159,9 @@ To use a different `.env`, pass its path: `python combo_builder.py path/to/other
 
 ```text
 [collect-many-on-request]  3 device pair(s)
-automation created: A2025…
+automation created: A2025…  (name: builder-261030…)
   endpoint URL : https://app.innorix.com/command/k7Q2…
-  x-api-key    : 3f9c…   (secret — anyone with it can start this transfer)
+  x-api-key    : 3f9c…   (secret - anyone with it can start this transfer)
 ```
 
 ### Confirm the result

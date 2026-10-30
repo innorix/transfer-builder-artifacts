@@ -281,7 +281,7 @@ static class ComboBuilder
         foreach (var p in pairs) details.Add(AutomationDetail(p, options, integrity, isDir));
         var body = Ob("name", name, "flowName", name, "transferType", "normal", "timezone", Env("SCHEDULE_TZ", "Asia/Seoul"),
             "details", details, "schedules", Ar(schedule), "step", 1, "isUpcoming", false);
-        // workflow id shared by the chain (generated when FLOW_ID is blank)
+        // workflow id shared by the chain; Main() replaces it with the previous automation's when FLOW_ID is blank
         body["flowId"] = Env("FLOW_ID") ?? "builder-flow-" + (Now() / 1000);
         return body;
     }
@@ -295,7 +295,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-one-after-transfer";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
 
         var api = new Api();
@@ -306,8 +309,16 @@ static class ComboBuilder
         {
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule());
 
+            // Join the previous automation's workflow: same flowId (unless FLOW_ID is set) and the next step.
+            JsonNode? prev = null;
+            try { prev = api.Call("GET", "/api/automations/" + Uri.EscapeDataString(Env("PREV_AUTOMATION_ID")!)); }
+            catch (ApiError e) { Console.WriteLine($"  note: could not read the previous automation ({e.Message}); using a new workflow id"); }
+            var prevFlowId = prev?["flowId"]?.ToString();
+            if (Env("FLOW_ID") == null && !string.IsNullOrEmpty(prevFlowId)) body["flowId"] = prevFlowId;
+            if (prev?["step"] is JsonValue sv && sv.TryGetValue<int>(out var prevStep)) body["step"] = prevStep + 1;
+
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             Console.WriteLine($"  chained after automation: {Env("PREV_AUTOMATION_ID")} (flowId {body["flowId"]})");
             return 0;
         }

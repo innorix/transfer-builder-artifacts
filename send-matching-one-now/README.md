@@ -40,7 +40,7 @@ Tick these off first. Everything below is done in the INNORIX Platform console (
    | Python | Python 3.8+ and `pip install requests` |
    | Node.js | Node.js 18+ (no packages to install) |
    | Java | Java 11+ (no build tool needed) |
-   | C# | .NET 8 SDK |
+   | C# | .NET 8 SDK or later |
 
 ---
 
@@ -82,7 +82,7 @@ These are the parts of that file that matter for this example (the full file als
 #   INNORIX_ACCESS_TOKEN  short-lived JWT          -> sent as Authorization: Bearer
 #   INNORIX_EMAIL + INNORIX_PASSWORD               -> the script logs in for a token
 INNORIX_API_KEY=
-# INNORIX_WORKSPACE_ID=
+INNORIX_WORKSPACE_ID=          # Workspace ID (Developer dialog, next to the API key)
 
 # ── Devices ─────────────────────────────────────────────────────────────
 # Use each device's deviceId (in the product: Devices -> select the device -> the ID at the top-right).
@@ -91,7 +91,7 @@ SOURCE_PATH=/data/out
 TARGET_ID=<deviceId>
 TARGET_PATH=/data/incoming
 SOURCE_IS_DIR=true            # false when the source path is a single file
-NAME=send-matching-one-now
+NAME=                         # automation name: unique in the workspace, 30 characters max (blank = builder-<yymmddHHMMSS>, new every run)
 
 # ── When it runs ────────────────────────────────────────────────────────
 # Right now. The script waits for the run and prints the result.
@@ -117,7 +117,7 @@ INTEGRITY=true                # verify each file after the transfer
 | Key | Put here | Where to find it |
 |---|---|---|
 | `INNORIX_API_KEY` | Your personal API key | Console → profile menu (bottom-left) → **Developer** |
-| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Uncomment and set it if your account has more than one workspace |
+| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Set it if your account has more than one workspace |
 | `SOURCE_ID` / `TARGET_ID` | Device IDs | Console → **Devices** → select device → ID at top-right |
 | `SOURCE_PATH` | Folder on the source device | Any existing folder; use `/` even on Windows (`C:/data/out`) |
 | `TARGET_PATH` | Folder on the target device | Created if missing; not `/` or empty |
@@ -163,9 +163,9 @@ To use a different `.env`, pass its path: `python combo_builder.py path/to/other
 
 ```text
 [send-matching-one-now]  1 device pair(s)
-automation created: A2025…
+automation created: A2025…  (name: builder-261030…)
   waiting for the run to start and complete (polling every 3s; set WAIT=false to skip)...
-  run started: 1 transfer(s) — T2025…
+  run started: 1 transfer(s) - T2025…
     status: started (0%)  [3s elapsed]
     status: transferring (46%)  [9s elapsed]
     status: complete (100%)  [15s elapsed]
@@ -176,7 +176,7 @@ automation created: A2025…
 
 1. **Files arrived:** the files are in `TARGET_PATH` on the target device. Files that matched the deny list (`.exe`, `.msi`, `.bat`) are *not* there.
 2. **Console:** open **Transfers** (or **History**) in <https://app.innorix.com>; the run shows **Complete** with the file count.
-3. **Automations:** an automation named `send-matching-one-now` was created. It has already run; delete it or keep it to run again from the console.
+3. **Automations:** an automation named `builder-<yymmddHHMMSS>` (or your `NAME`) was created; the script printed it after `automation created:`. It has already run; delete it or keep it to run again from the console.
 
 ---
 

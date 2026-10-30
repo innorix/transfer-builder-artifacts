@@ -246,7 +246,7 @@ def file_options():
     if min_mb is not None:
         fo["fileSize"] = {"size": int(min_mb * 1024 * 1024), "over": True, "equal": True}
         if max_mb is not None:
-            print("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — "
+            print("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - "
                   f"only FILTER_MIN_MB ({min_mb}MB) is applied and FILTER_MAX_MB ({max_mb}MB) is IGNORED, "
                   "so larger files will be transferred")
     elif max_mb is not None:
@@ -335,7 +335,11 @@ def main():
 
     pairs = device_pairs()
     is_dir = env_bool("SOURCE_IS_DIR", True)
-    name = env("NAME") or "send-matching-one-on-request"
+    # Automation names must be unique in the workspace and at most 30 characters.
+    # Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+    name = env("NAME") or "builder-" + datetime.now().strftime("%y%m%d%H%M%S")
+    if len(name) > 30:
+        sys.exit(f"NAME must be 30 characters or fewer (got {len(name)}): {name}")
     options, integrity = file_options()
 
     api = Api()
@@ -354,11 +358,11 @@ def main():
         body["code"], body["apiKey"] = code, api_key
 
         automation_id = api.call("POST", "/api/automations", body)["automationId"]
-        print(f"automation created: {automation_id}")
+        print(f"automation created: {automation_id}  (name: {name})")
         trigger_base = env("INNORIX_TRIGGER_BASE_URL", api.base).rstrip("/")
         url = f"{trigger_base}/command/{body['code']}"
         print(f"  endpoint URL : {url}")
-        print(f"  x-api-key    : {body['apiKey']}   (secret — anyone with it can start this transfer)")
+        print(f"  x-api-key    : {body['apiKey']}   (secret - anyone with it can start this transfer)")
         if env_bool("FIRE_TRIGGER"):
             r = requests.post(url, headers={"x-api-key": body["apiKey"]}, timeout=api.timeout)
             print(f"  trigger fired: {r.status_code} {r.text[:120]}")

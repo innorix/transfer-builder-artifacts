@@ -310,6 +310,13 @@ static class ComboBuilder
         return m;
     }
 
+    // Settings still holding the .env placeholders (XXX, example.com) are not real yet.
+    static bool HasPlaceholder(object? value)
+    {
+        var text = value as string ?? ToJson(value);
+        return text.Contains("XXX") || text.Contains("example.com");
+    }
+
     static void EnsureIntegrations(Api api)
     {
         foreach (var row in INTEGRATIONS)
@@ -322,24 +329,33 @@ static class ComboBuilder
             var name = Env(prefix + "_NAME") ?? (config.TryGetValue("name", out var cn) ? cn?.ToString() : null) ?? $"builder-{provider}";
             if (!config.ContainsKey("name")) config["name"] = name;
 
-            // warn about missing required fields (the server saves it anyway, but it won't work)
+            // A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+            // being saved as an integration that cannot work.
+            if (HasPlaceholder(config))
+            {
+                Console.WriteLine($"  {toggle}: skipped - {prefix}_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+                continue;
+            }
             var rules = api.Call("GET", $"/api/integrations/rules/{provider}") as JsonObject;
             JsonNode? rule = rules?[provider] ?? rules?.FirstOrDefault().Value;
-            if (rule == null) Console.WriteLine($"  ! {toggle}: unknown provider '{provider}' — check {prefix}_TYPE");
+            if (rule == null) Console.WriteLine($"  ! {toggle}: unknown provider '{provider}' - check {prefix}_TYPE");
             else
             {
                 var missing = new List<string>();
                 foreach (var f in (rule["fields"] as JsonArray) ?? new JsonArray())
                     if (f?["required"]?.GetValue<bool>() == true && !config.ContainsKey(f?["id"]?.ToString() ?? "")) missing.Add(f?["id"]?.ToString() ?? "");
                 if (missing.Count > 0)
-                    Console.WriteLine($"  ! {toggle}: {prefix}_CONFIG is missing required fields: {string.Join(", ", missing)} — the integration is saved but will not work");
+                {
+                    Console.WriteLine($"  {toggle}: skipped - {prefix}_CONFIG is missing required fields: {string.Join(", ", missing)}. Add them to turn it on.");
+                    continue;
+                }
             }
 
             // reuse an existing integration with the same type + name
             bool reused = false;
             foreach (var it in (api.Call("GET", "/api/integrations", null, new() { ["category"] = category }) as JsonArray) ?? new JsonArray())
                 if (it?["type"]?.ToString() == provider && it?["name"]?.ToString() == name)
-                { Console.WriteLine($"  {toggle}: {category}/{provider} '{name}' already exists, reused"); reused = true; break; }
+                { Console.WriteLine($"  {toggle}: {category}/{provider} '{name}' already exists, reused ({it?["integrationId"] ?? it?["id"]})"); reused = true; break; }
             if (reused) continue;
 
             var reqBody = Ob("name", name, "type", provider, "category", category, "config", config, "notificationConfig", Ob("events", events));
@@ -365,6 +381,11 @@ static class ComboBuilder
         if (action == "http")
         {
             config["url"] = Require("RUN_API_URL");
+            if (HasPlaceholder(config["url"]))
+            {
+                Console.WriteLine($"  ON_RUN_API: skipped - RUN_API_URL is still the example URL ({config["url"]}). Put your own URL in to turn it on.");
+                return null;
+            }
             config["method"] = Env("RUN_API_METHOD", "POST")!.ToUpperInvariant();
             var body = Env("RUN_API_BODY");
             if (!string.IsNullOrEmpty(body)) config["body"] = EnvJson("RUN_API_BODY");
@@ -399,6 +420,11 @@ static class ComboBuilder
         var config = EnvJson("MONITORING_CONFIG");
         var name = Env("MONITORING_NAME") ?? (config.TryGetValue("name", out var cn) ? cn?.ToString() : null) ?? $"builder-{provider}";
         if (!config.ContainsKey("name")) config["name"] = name;
+        if (HasPlaceholder(config))
+        {
+            Console.WriteLine("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+            return null;
+        }
         return Ob("category", "monitoring", "type", provider, "name", name, "config", config, "notificationConfig", Ob("events", NotifyEvents("MONITORING")));
     }
 
@@ -425,7 +451,13 @@ static class ComboBuilder
     // them the server falls back to its own default clock (12 pm UTC) and runs at the wrong hour.
     static Obj BuildSchedule()
     {
+        // 2026-11-02T09:00:00, local to SCHEDULE_TZ. A space instead of T is accepted; anything else
+        // would leave the clock fields empty and the server would pick its default time (12 pm UTC).
         var at = Require("SCHEDULE_AT");
+        int sp = at.IndexOf(' ');
+        if (sp >= 0) at = at.Substring(0, sp) + "T" + at.Substring(sp + 1);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(at, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$"))
+            Fail($"SCHEDULE_AT must look like 2026-11-02T09:00:00 (local to SCHEDULE_TZ, without Z or +09:00), got: {Env("SCHEDULE_AT")}");
         var sc = Ob("type", "none", "startDateType", "specific", "startDate", at, "timezone", Env("SCHEDULE_TZ", "Asia/Seoul"));
         foreach (var kv in ClockFrom(at)) sc[kv.Key] = kv.Value;
         return sc;
@@ -470,7 +502,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-one-scheduled-follow-up";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
         var processors = AfterTransferProcessors();
 
@@ -485,7 +520,7 @@ static class ComboBuilder
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule(), processors);
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             Console.WriteLine($"  schedule: once at {Env("SCHEDULE_AT")}");
             return 0;
         }

@@ -227,7 +227,7 @@ function fileOptions() {
   const minMb = envFloat('FILTER_MIN_MB'), maxMb = envFloat('FILTER_MAX_MB');
   if (minMb !== null) {
     fo.fileSize = { size: Math.round(minMb * 1024 * 1024), over: true, equal: true };
-    if (maxMb !== null) console.log(`  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB (${minMb}MB) is applied and FILTER_MAX_MB (${maxMb}MB) is IGNORED, so larger files will be transferred`);
+    if (maxMb !== null) console.log(`  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB (${minMb}MB) is applied and FILTER_MAX_MB (${maxMb}MB) is IGNORED, so larger files will be transferred`);
   } else if (maxMb !== null) {
     fo.fileSize = { size: Math.round(maxMb * 1024 * 1024), over: false, equal: true };
   }
@@ -278,18 +278,26 @@ function automationBody(name, pairs, options, integrity, isDir, schedule) {
     schedules: [schedule],
     step: 1, isUpcoming: false,
   };
-  // workflow id shared by the chain (generated when FLOW_ID is blank)
+  // workflow id shared by the chain; main() replaces it with the previous automation's when FLOW_ID is blank
   body.flowId = env('FLOW_ID') || `builder-flow-${Math.floor(Date.now() / 1000)}`;
   return body;
 }
 
 // ================================================================== main
+function runStamp() {
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).slice(-2)}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function main() {
   loadEnvFile(process.argv[2] || path.join(__dirname, '.env'));
 
   const pairs = devicePairs();
   const isDir = envBool('SOURCE_IS_DIR', true);
-  const name = env('NAME') || 'send-matching-one-after-transfer';
+  // Automation names must be unique in the workspace and at most 30 characters.
+  // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+  const name = env('NAME') || `builder-${runStamp()}`;
+  if (name.length > 30) fail(`NAME must be 30 characters or fewer (got ${name.length}): ${name}`);
   const { options, integrity } = fileOptions();
 
   const api = await new Api().init();
@@ -299,8 +307,16 @@ async function main() {
   try {
     const body = automationBody(name, pairs, options, integrity, isDir, buildSchedule());
 
+    // Join the previous automation's workflow: same flowId (unless FLOW_ID is set) and the next step.
+    const prev = await api.call('GET', `/api/automations/${encodeURIComponent(env('PREV_AUTOMATION_ID'))}`)
+      .catch((e) => { console.log(`  note: could not read the previous automation (${e.message}); using a new workflow id`); return null; });
+    if (prev) {
+      if (!env('FLOW_ID') && prev.flowId) body.flowId = prev.flowId;
+      if (Number.isInteger(prev.step)) body.step = prev.step + 1;
+    }
+
     const automationId = (await api.call('POST', '/api/automations', body)).automationId;
-    console.log(`automation created: ${automationId}`);
+    console.log(`automation created: ${automationId}  (name: ${name})`);
     console.log(`  chained after automation: ${env('PREV_AUTOMATION_ID')} (flowId ${body.flowId})`);
   } catch (e) {
     if (e instanceof ApiError) fail(`API error ${e.status}: ${e.message}`);

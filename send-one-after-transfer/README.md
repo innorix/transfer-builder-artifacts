@@ -41,7 +41,7 @@ Tick these off first. Everything below is done in the INNORIX Platform console (
    | Python | Python 3.8+ and `pip install requests` |
    | Node.js | Node.js 18+ (no packages to install) |
    | Java | Java 11+ (no build tool needed) |
-   | C# | .NET 8 SDK |
+   | C# | .NET 8 SDK or later |
 
 ---
 
@@ -83,7 +83,7 @@ These are the parts of that file that matter for this example (the full file als
 #   INNORIX_ACCESS_TOKEN  short-lived JWT          -> sent as Authorization: Bearer
 #   INNORIX_EMAIL + INNORIX_PASSWORD               -> the script logs in for a token
 INNORIX_API_KEY=
-# INNORIX_WORKSPACE_ID=
+INNORIX_WORKSPACE_ID=          # Workspace ID (Developer dialog, next to the API key)
 
 # ── Devices ─────────────────────────────────────────────────────────────
 # Use each device's deviceId (in the product: Devices -> select the device -> the ID at the top-right).
@@ -92,12 +92,12 @@ SOURCE_PATH=/data/out
 TARGET_ID=<deviceId>
 TARGET_PATH=/data/incoming
 SOURCE_IS_DIR=true            # false when the source path is a single file
-NAME=send-one-after-transfer
+NAME=                         # automation name: unique in the workspace, 30 characters max (blank = builder-<yymmddHHMMSS>, new every run)
 
 # ── When it runs ────────────────────────────────────────────────────────
 # After another automation finishes (workflow chaining).
 PREV_AUTOMATION_ID=           # the automationId this one waits for
-FLOW_ID=                      # workflow id shared by the chain (blank = generated)
+FLOW_ID=                      # workflow id shared by the chain (blank = the previous automation's)
 SCHEDULE_TZ=Asia/Seoul        # timezone of the automation
 
 # ── File options ────────────────────────────────────────────────────────
@@ -112,12 +112,12 @@ INTEGRITY=true                # verify each file after the transfer
 | Key | Put here | Where to find it |
 |---|---|---|
 | `INNORIX_API_KEY` | Your personal API key | Console → profile menu (bottom-left) → **Developer** |
-| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Uncomment and set it if your account has more than one workspace |
+| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Set it if your account has more than one workspace |
 | `SOURCE_ID` / `TARGET_ID` | Device IDs | Console → **Devices** → select device → ID at top-right |
 | `SOURCE_PATH` | Folder on the source device | Any existing folder; use `/` even on Windows (`C:/data/out`) |
 | `TARGET_PATH` | Folder on the target device | Created if missing; not `/` or empty |
 | `PREV_AUTOMATION_ID` | ID of the automation that must finish first (`A…`) | Console → **Automations** → open it, or the `automation created:` line of another example |
-| `FLOW_ID` | Workflow ID (optional) | Leave blank for a new workflow, or paste an existing one to join it |
+| `FLOW_ID` | Workflow ID (optional) | Leave blank to join the previous automation's workflow as its next step, or paste another workflow ID |
 
 Tips:
 
@@ -158,13 +158,13 @@ To use a different `.env`, pass its path: `python combo_builder.py path/to/other
 
 ```text
 [send-one-after-transfer]  1 device pair(s)
-automation created: A2025…
-  chained after automation: A2025…PREV (flowId builder-flow-1761000000)
+automation created: A2025…  (name: builder-261030…)
+  chained after automation: A2025…PREV (flowId F2025…, the previous automation's)
 ```
 
 ### Confirm the result
 
-1. **Right away, in the console:** open **Automations**; `send-one-after-transfer` is listed in the same workflow as the automation in `PREV_AUTOMATION_ID`.
+1. **Right away, in the console:** open **Automations**; the new automation (`builder-<yymmddHHMMSS>`, or your `NAME`) is listed in the same workflow as the automation in `PREV_AUTOMATION_ID`.
 2. **Run the first automation** (open it in the console and run it, or re-run the script that created it). When it finishes, this one starts on its own and appears under **Transfers**.
 3. **Files arrived:** the files are in `TARGET_PATH` on the target device.
 4. **Chain a third step:** copy this automation's ID from the `automation created:` line and use it as `PREV_AUTOMATION_ID` in another example.
@@ -193,7 +193,7 @@ Everything below is a one-line change in `.env`. Anything beyond these keys (ano
 
 - **Include only some files:** this script has no filter keys; use the matching variant of this example instead (first row of the table below).
 - **Add follow-up actions:** this script does not create integrations; use the follow-up variant of this example instead (second row of the table below).
-- **Join an existing workflow instead of creating one:** paste its ID into `FLOW_ID`.
+- **Use another workflow:** paste its ID into `FLOW_ID` (blank = the previous automation's workflow).
 - **Build a longer chain:** use this automation's ID as `PREV_AUTOMATION_ID` in the next example.
 - **Keep the files in a dated subfolder:** `SAVE_PATH=date`. What to do with a file that already exists: `DUPLICATE_ACTION=overwrite|rename|skip`.
 

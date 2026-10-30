@@ -226,7 +226,12 @@ function clockFrom(stamp) {
 // Scheduled: one run at SCHEDULE_AT. The clock fields must travel with startDate: without
 // them the server falls back to its own default clock (12 pm UTC) and runs at the wrong hour.
 function buildSchedule() {
-  const at = require_('SCHEDULE_AT');
+  // 2026-11-02T09:00:00, local to SCHEDULE_TZ. A space instead of T is accepted; anything else
+  // would leave the clock fields empty and the server would pick its default time (12 pm UTC).
+  const at = require_('SCHEDULE_AT').replace(' ', 'T');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(at)) {
+    fail(`SCHEDULE_AT must look like 2026-11-02T09:00:00 (local to SCHEDULE_TZ, without Z or +09:00), got: ${env('SCHEDULE_AT')}`);
+  }
   return { type: 'none', startDateType: 'specific', startDate: at, timezone: env('SCHEDULE_TZ', 'Asia/Seoul'), ...clockFrom(at) };
 }
 
@@ -261,12 +266,20 @@ function automationBody(name, pairs, options, integrity, isDir, schedule) {
 }
 
 // ================================================================== main
+function runStamp() {
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).slice(-2)}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function main() {
   loadEnvFile(process.argv[2] || path.join(__dirname, '.env'));
 
   const pairs = devicePairs();
   const isDir = envBool('SOURCE_IS_DIR', true);
-  const name = env('NAME') || 'send-one-scheduled';
+  // Automation names must be unique in the workspace and at most 30 characters.
+  // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+  const name = env('NAME') || `builder-${runStamp()}`;
+  if (name.length > 30) fail(`NAME must be 30 characters or fewer (got ${name.length}): ${name}`);
   const { options, integrity } = fileOptions();
 
   const api = await new Api().init();
@@ -277,7 +290,7 @@ async function main() {
     const body = automationBody(name, pairs, options, integrity, isDir, buildSchedule());
 
     const automationId = (await api.call('POST', '/api/automations', body)).automationId;
-    console.log(`automation created: ${automationId}`);
+    console.log(`automation created: ${automationId}  (name: ${name})`);
     console.log(`  schedule: once at ${env('SCHEDULE_AT')}`);
   } catch (e) {
     if (e instanceof ApiError) fail(`API error ${e.status}: ${e.message}`);

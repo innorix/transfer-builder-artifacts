@@ -241,7 +241,7 @@ def file_options():
     if min_mb is not None:
         fo["fileSize"] = {"size": int(min_mb * 1024 * 1024), "over": True, "equal": True}
         if max_mb is not None:
-            print("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — "
+            print("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - "
                   f"only FILTER_MIN_MB ({min_mb}MB) is applied and FILTER_MAX_MB ({max_mb}MB) is IGNORED, "
                   "so larger files will be transferred")
     elif max_mb is not None:
@@ -285,7 +285,18 @@ def _clock_from(stamp):
 def build_schedule():
     """Scheduled: one run at SCHEDULE_AT. The clock fields must be sent as well: with only
     startDate the server falls back to its default clock (12 pm UTC) and runs at the wrong hour."""
-    at = require("SCHEDULE_AT")
+    # 2026-11-02T09:00:00, local to SCHEDULE_TZ. A space instead of T is accepted; anything else
+    # would leave the clock fields empty and the server would pick its default time (12 pm UTC).
+    at = require("SCHEDULE_AT").replace(" ", "T", 1)
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"):
+        try:
+            datetime.strptime(at, fmt)
+            break
+        except ValueError:
+            pass
+    else:
+        sys.exit("SCHEDULE_AT must look like 2026-11-02T09:00:00 (local to SCHEDULE_TZ, "
+                 f"without Z or +09:00), got: {env('SCHEDULE_AT')}")
     return {"type": "none", "startDateType": "specific",
             "startDate": at, "timezone": env("SCHEDULE_TZ", "Asia/Seoul"), **_clock_from(at)}
 
@@ -341,7 +352,11 @@ def main():
 
     pairs = device_pairs()
     is_dir = env_bool("SOURCE_IS_DIR", True)
-    name = env("NAME") or "send-matching-one-scheduled"
+    # Automation names must be unique in the workspace and at most 30 characters.
+    # Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+    name = env("NAME") or "builder-" + datetime.now().strftime("%y%m%d%H%M%S")
+    if len(name) > 30:
+        sys.exit(f"NAME must be 30 characters or fewer (got {len(name)}): {name}")
     options, integrity = file_options()
 
     api = Api()
@@ -353,7 +368,7 @@ def main():
         body = automation_body(name, pairs, options, integrity, is_dir, build_schedule())
 
         automation_id = api.call("POST", "/api/automations", body)["automationId"]
-        print(f"automation created: {automation_id}")
+        print(f"automation created: {automation_id}  (name: {name})")
         print(f"  schedule: once at {env('SCHEDULE_AT')}")
 
     except ApiError as exc:

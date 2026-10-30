@@ -379,7 +379,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-one-recurring";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
 
         var api = new Api();
@@ -391,7 +394,7 @@ static class ComboBuilder
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule());
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             var s = new Obj((Obj)((Arr)body["schedules"]!)[0]!); s.Remove("startDate"); s.Remove("startDateType");
             Console.WriteLine($"  repeat: every {Env("REPEAT_EVERY", "day")} {ToJson(s)}");
             return 0;

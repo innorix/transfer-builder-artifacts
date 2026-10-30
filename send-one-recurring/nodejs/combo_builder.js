@@ -340,12 +340,20 @@ function automationBody(name, pairs, options, integrity, isDir, schedule) {
 }
 
 // ================================================================== main
+function runStamp() {
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).slice(-2)}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function main() {
   loadEnvFile(process.argv[2] || path.join(__dirname, '.env'));
 
   const pairs = devicePairs();
   const isDir = envBool('SOURCE_IS_DIR', true);
-  const name = env('NAME') || 'send-one-recurring';
+  // Automation names must be unique in the workspace and at most 30 characters.
+  // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+  const name = env('NAME') || `builder-${runStamp()}`;
+  if (name.length > 30) fail(`NAME must be 30 characters or fewer (got ${name.length}): ${name}`);
   const { options, integrity } = fileOptions();
 
   const api = await new Api().init();
@@ -356,7 +364,7 @@ async function main() {
     const body = automationBody(name, pairs, options, integrity, isDir, buildSchedule());
 
     const automationId = (await api.call('POST', '/api/automations', body)).automationId;
-    console.log(`automation created: ${automationId}`);
+    console.log(`automation created: ${automationId}  (name: ${name})`);
     const s = { ...body.schedules[0] }; delete s.startDate; delete s.startDateType;
     console.log(`  repeat: every ${env('REPEAT_EVERY', 'day')} ${JSON.stringify(s)}`);
   } catch (e) {

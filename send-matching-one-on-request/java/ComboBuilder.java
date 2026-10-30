@@ -345,7 +345,7 @@ public class ComboBuilder {
         Double minMb = envDouble("FILTER_MIN_MB"), maxMb = envDouble("FILTER_MAX_MB");
         if (minMb != null) {
             fo.put("fileSize", obj("size", (long) (minMb * 1024 * 1024), "over", true, "equal", true));
-            if (maxMb != null) System.out.println("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB ("
+            if (maxMb != null) System.out.println("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB ("
                     + minMb + "MB) is applied and FILTER_MAX_MB (" + maxMb + "MB) is IGNORED, so larger files will be transferred");
         } else if (maxMb != null) {
             fo.put("fileSize", obj("size", (long) (maxMb * 1024 * 1024), "over", false, "equal", true));
@@ -435,7 +435,10 @@ public class ComboBuilder {
 
         List<String[]> pairs = devicePairs();
         boolean isDir = envBool("SOURCE_IS_DIR", true);
-        String name = env("NAME", "send-matching-one-on-request");
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        String name = env("NAME", "builder-" + new java.text.SimpleDateFormat("yyMMddHHmmss").format(new java.util.Date()));
+        if (name.length() > 30) fail("NAME must be 30 characters or fewer (got " + name.length() + "): " + name);
         Object[] fo = fileOptions();
         @SuppressWarnings("unchecked") Map<String, Object> options = (Map<String, Object>) fo[0];
         boolean integrity = (Boolean) fo[1];
@@ -454,11 +457,11 @@ public class ComboBuilder {
             body.put("code", code); body.put("apiKey", apiKey);
 
             String automationId = asStr(asMap(api.call("POST", "/api/automations", body, null)).get("automationId"));
-            System.out.println("automation created: " + automationId);
+            System.out.println("automation created: " + automationId + "  (name: " + name + ")");
             String triggerBase = env("INNORIX_TRIGGER_BASE_URL", api.base).replaceAll("/+$", "");
             String url = triggerBase + "/command/" + body.get("code");
             System.out.println("  endpoint URL : " + url);
-            System.out.println("  x-api-key    : " + body.get("apiKey") + "   (secret — anyone with it can start this transfer)");
+            System.out.println("  x-api-key    : " + body.get("apiKey") + "   (secret - anyone with it can start this transfer)");
             if (envBool("FIRE_TRIGGER", false)) {
                 Map<String, String> h = new HashMap<>(); h.put("x-api-key", asStr(body.get("apiKey")));
                 HttpResponse<String> r = api.send("POST", url, h, null);

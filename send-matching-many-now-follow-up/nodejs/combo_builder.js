@@ -180,6 +180,19 @@ function nowIso() {
 
 // ================================================================== devices
 // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+// *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+//   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+function envPathList(key) {
+  const v = env(key);
+  if (v && v.startsWith('[')) {
+    let list;
+    try { list = JSON.parse(v); } catch (e) { fail(`${key} must be a JSON array of paths: ${e.message}`); }
+    if (!Array.isArray(list)) fail(`${key} must be a JSON array of paths`);
+    return list.map((x) => String(x).trim()).filter(Boolean);
+  }
+  return envList(key);
+}
+
 function expandPaths(paths, count, pathsKey, idsKey) {
   if (!paths.length) fail(`${pathsKey} is required (one path, or one per ${idsKey})`);
   if (paths.length === 1) return Array(count).fill(paths[0]);
@@ -192,7 +205,7 @@ function devicePairs() {
   const source = require_('SOURCE_ID'), sourcePath = require_('SOURCE_PATH');
   const targets = envList('TARGET_IDS');
   if (!targets.length) fail('missing required setting in .env: TARGET_IDS');
-  const paths = expandPaths(envList('TARGET_PATHS'), targets.length, 'TARGET_PATHS', 'TARGET_IDS');
+  const paths = expandPaths(envPathList('TARGET_PATHS'), targets.length, 'TARGET_PATHS', 'TARGET_IDS');
   return targets.map((t, i) => [source, sourcePath, t, paths[i]]);
 }
 
@@ -243,7 +256,7 @@ function fileOptions() {
   const minMb = envFloat('FILTER_MIN_MB'), maxMb = envFloat('FILTER_MAX_MB');
   if (minMb !== null) {
     fo.fileSize = { size: Math.round(minMb * 1024 * 1024), over: true, equal: true };
-    if (maxMb !== null) console.log(`  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB (${minMb}MB) is applied and FILTER_MAX_MB (${maxMb}MB) is IGNORED, so larger files will be transferred`);
+    if (maxMb !== null) console.log(`  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB (${minMb}MB) is applied and FILTER_MAX_MB (${maxMb}MB) is IGNORED, so larger files will be transferred`);
   } else if (maxMb !== null) {
     fo.fileSize = { size: Math.round(maxMb * 1024 * 1024), over: false, equal: true };
   }
@@ -277,6 +290,11 @@ function notifyEvents(prefix) {
   return Object.fromEntries(evs.map((e) => [e, true]));
 }
 
+// Settings still holding the .env placeholders (XXX, example.com) are not real yet.
+function hasPlaceholder(value) {
+  return /XXX|example\.com/.test(typeof value === 'string' ? value : JSON.stringify(value || {}));
+}
+
 async function ensureIntegrations(api) {
   for (const [toggle, category, prefix] of INTEGRATIONS) {
     if (!envBool(toggle)) continue;
@@ -287,19 +305,27 @@ async function ensureIntegrations(api) {
     const name = env(`${prefix}_NAME`) || config.name || `builder-${provider}`;
     if (config.name === undefined) config.name = name;
 
-    // warn about missing required fields (the server saves it anyway, but it won't work)
+    // A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+    // being saved as an integration that cannot work.
+    if (hasPlaceholder(config)) {
+      console.log(`  ${toggle}: skipped - ${prefix}_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.`);
+      continue;
+    }
     const rules = (await api.call('GET', `/api/integrations/rules/${provider}`)) || {};
     const rule = rules[provider] || Object.values(rules)[0] || null;
-    if (!rule) console.log(`  ! ${toggle}: unknown provider '${provider}' — check ${prefix}_TYPE`);
+    if (!rule) console.log(`  ! ${toggle}: unknown provider '${provider}' - check ${prefix}_TYPE`);
     else {
       const missing = (rule.fields || []).filter((f) => f.required && config[f.id] === undefined).map((f) => f.id);
-      if (missing.length) console.log(`  ! ${toggle}: ${prefix}_CONFIG is missing required fields: ${missing.join(', ')} — the integration is saved but will not work`);
+      if (missing.length) {
+        console.log(`  ${toggle}: skipped - ${prefix}_CONFIG is missing required fields: ${missing.join(', ')}. Add them to turn it on.`);
+        continue;
+      }
     }
 
     // reuse an existing integration with the same type + name
     const existing = (await api.call('GET', '/api/integrations', undefined, { category })) || [];
     const found = existing.find((it) => it.type === provider && it.name === name);
-    if (found) { console.log(`  ${toggle}: ${category}/${provider} '${name}' already exists, reused`); continue; }
+    if (found) { console.log(`  ${toggle}: ${category}/${provider} '${name}' already exists, reused (${found.integrationId || found.id})`); continue; }
     const bodyReq = { name, type: provider, category, config, notificationConfig: { events } };
     for (const k of ['webhookUrl', 'baseUrl', 'mode', 'authType']) if (config[k] !== undefined) bodyReq[k] = config[k];
     if (config.webhookUrl !== undefined && bodyReq.mode === undefined) bodyReq.mode = 'webhook';
@@ -319,6 +345,10 @@ function runApiProcessor() {
   const config = {};
   if (action === 'http') {
     config.url = require_('RUN_API_URL');
+    if (hasPlaceholder(config.url)) {
+      console.log(`  ON_RUN_API: skipped - RUN_API_URL is still the example URL (${config.url}). Put your own URL in to turn it on.`);
+      return null;
+    }
     config.method = env('RUN_API_METHOD', 'POST').toUpperCase();
     if (env('RUN_API_BODY')) {
       const parsed = envJson('RUN_API_BODY', null);
@@ -352,6 +382,10 @@ function monitoringProcessor() {
   if (typeof config !== 'object' || Array.isArray(config)) fail('MONITORING_CONFIG must be a JSON object');
   const name = env('MONITORING_NAME') || config.name || `builder-${provider}`;
   if (config.name === undefined) config.name = name;
+  if (hasPlaceholder(config)) {
+    console.log('  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.');
+    return null;
+  }
   return { category: 'monitoring', type: provider, name, config, notificationConfig: { events: notifyEvents('MONITORING') } };
 }
 
@@ -419,7 +453,7 @@ async function waitFor(api, monitorId, timeoutSec, intervalSec = 3, heartbeatSec
     if (state !== lastState) { lastState = state; lastChange = now; }
     if (state !== lastState || now - lastBeat >= heartbeatSec * 1000 || lastBeat === start) {
       const stalled = Math.floor((now - lastChange) / 1000);
-      const note = stalled >= 60 ? `  — no progress for ${stalled}s; check the target agent/connection` : '';
+      const note = stalled >= 60 ? `  - no progress for ${stalled}s; check the target agent/connection` : '';
       console.log(`    status: ${STATUS[status] ?? status} (${percent}%)  [${Math.floor((now - start) / 1000)}s elapsed]${note}`);
       lastBeat = now;
     }
@@ -427,7 +461,7 @@ async function waitFor(api, monitorId, timeoutSec, intervalSec = 3, heartbeatSec
     await sleep(intervalSec * 1000);
   }
   throw new Error(`transfer ${monitorId} did not finish within ${timeoutSec}s ` +
-    '(still running — raise WAIT_TIMEOUT, or set WAIT=false to not wait)');
+    '(still running - raise WAIT_TIMEOUT, or set WAIT=false to not wait)');
 }
 
 // Non-transfer summary row kinds in the active list — skip these; a real transfer
@@ -445,6 +479,14 @@ async function activeMonitorIds(api, automationId) {
     .filter(Boolean);
 }
 
+async function finishedMonitorIds(api, automationId) {
+  // A run that already finished has left the active list; it is in the execution log instead
+  // (GET /api/automations/{id}/executions, data = [ { monitorId, status, ... } ]).
+  const result = await api.call('GET', `/api/automations/${encodeURIComponent(automationId)}/executions`).catch(() => null);
+  const records = Array.isArray(result) ? result : (result && result.data) || [];
+  return records.map((r) => r.monitorId).filter(Boolean);
+}
+
 async function resolveMonitorIds(api, automationId, expected, intervalSec = 3, appearWaitSec = 120) {
   // Poll until the run(s) start and collect their monitorIds (accumulated across polls,
   // so a short transfer that finishes between polls is not missed).
@@ -452,6 +494,9 @@ async function resolveMonitorIds(api, automationId, expected, intervalSec = 3, a
   const seen = [];
   for (;;) {
     for (const mid of await activeMonitorIds(api, automationId)) if (!seen.includes(mid)) seen.push(mid);
+    if (seen.length < expected) {
+      for (const mid of await finishedMonitorIds(api, automationId)) if (!seen.includes(mid)) seen.push(mid);
+    }
     if (seen.length >= expected || (Date.now() - start) / 1000 >= appearWaitSec) {
       return seen.length >= expected ? seen.slice(0, expected) : seen;
     }
@@ -470,14 +515,14 @@ async function waitForRun(api, automationId, expected) {
   const appearWait = envInt('APPEAR_WAIT', 120);
   const monitorIds = await resolveMonitorIds(api, automationId, expected, 3, appearWait);
   if (!monitorIds.length) {
-    console.log(`  ERROR: no transfer started within ${appearWait}s — the automation was created but nothing ran. Check GET /api/transfers?automationId=${automationId}`);
+    console.log(`  ERROR: no transfer started within ${appearWait}s - the automation was created but nothing ran. Check GET /api/transfers?automationId=${automationId}`);
     return 1;
   }
   const missing = expected - monitorIds.length;
   if (missing > 0) {
     console.log(`  ERROR: only ${monitorIds.length} of ${expected} transfer(s) started within ${appearWait}s (raise APPEAR_WAIT if the devices are slow to pick the run up)`);
   }
-  console.log(`  run started: ${monitorIds.length} transfer(s) — ${monitorIds.join(', ')}`);
+  console.log(`  run started: ${monitorIds.length} transfer(s) - ${monitorIds.join(', ')}`);
   let failed = 0;
   for (const monitorId of monitorIds) {
     const detail = await waitFor(api, monitorId, envInt('WAIT_TIMEOUT', 3600));
@@ -488,12 +533,20 @@ async function waitForRun(api, automationId, expected) {
 }
 
 // ================================================================== main
+function runStamp() {
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).slice(-2)}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function main() {
   loadEnvFile(process.argv[2] || path.join(__dirname, '.env'));
 
   const pairs = devicePairs();
   const isDir = envBool('SOURCE_IS_DIR', true);
-  const name = env('NAME') || 'send-matching-many-now-follow-up';
+  // Automation names must be unique in the workspace and at most 30 characters.
+  // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+  const name = env('NAME') || `builder-${runStamp()}`;
+  if (name.length > 30) fail(`NAME must be 30 characters or fewer (got ${name.length}): ${name}`);
   const { options, integrity } = fileOptions();
   const processors = afterTransferProcessors();
 
@@ -507,7 +560,7 @@ async function main() {
     const body = automationBody(name, pairs, options, integrity, isDir, buildSchedule(), processors);
 
     const automationId = (await api.call('POST', '/api/automations', body)).automationId;
-    console.log(`automation created: ${automationId}`);
+    console.log(`automation created: ${automationId}  (name: ${name})`);
     process.exit(await waitForRun(api, automationId, pairs.length));
   } catch (e) {
     if (e instanceof ApiError) fail(`API error ${e.status}: ${e.message}`);

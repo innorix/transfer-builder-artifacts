@@ -83,7 +83,7 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `/data/incoming` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-one-on-request` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `FIRE_TRIGGER` |  | `false` | `true` calls the trigger URL once right after creating it |
 | `SCHEDULE_TZ` |  | `Asia/Seoul` | Timezone of the automation |
 | `SAVE_PATH` |  | `root` | `root` (no subfolder) · `date` (run-date subfolder) · `device` (subfolder per source device name) |

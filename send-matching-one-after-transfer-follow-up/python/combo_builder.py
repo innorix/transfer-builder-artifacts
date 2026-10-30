@@ -17,6 +17,7 @@
 import json
 import os
 import sys
+from urllib.parse import quote
 import time
 from datetime import datetime
 
@@ -257,7 +258,7 @@ def file_options():
     if min_mb is not None:
         fo["fileSize"] = {"size": int(min_mb * 1024 * 1024), "over": True, "equal": True}
         if max_mb is not None:
-            print("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — "
+            print("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - "
                   f"only FILTER_MIN_MB ({min_mb}MB) is applied and FILTER_MAX_MB ({max_mb}MB) is IGNORED, "
                   "so larger files will be transferred")
     elif max_mb is not None:
@@ -304,6 +305,12 @@ def notify_events(prefix=None):
     return {e: True for e in names}
 
 
+def has_placeholder(value):
+    """Settings still holding the .env placeholders (XXX, example.com) are not real yet."""
+    text = value if isinstance(value, str) else json.dumps(value or {})
+    return "XXX" in text or "example.com" in text
+
+
 def ensure_integrations(api):
     """Create (or reuse) one workspace-wide integration per enabled ON_* toggle."""
     for toggle, category, prefix in INTEGRATIONS:
@@ -317,22 +324,29 @@ def ensure_integrations(api):
         name = env(f"{prefix}_NAME") or config.get("name") or f"builder-{provider}"
         config.setdefault("name", name)
 
-        # warn about missing required fields (the server saves it anyway, but it won't work)
+        # A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+        # being saved as an integration that cannot work.
+        if has_placeholder(config):
+            print(f"  {toggle}: skipped - {prefix}_CONFIG still has the placeholder value (XXX). "
+                  "Put your real settings in to turn it on.")
+            continue
         rules = api.call("GET", f"/api/integrations/rules/{provider}") or {}
         rule = rules.get(provider) or (next(iter(rules.values()), None) if rules else None)
         if not rule:
-            print(f"  ! {toggle}: unknown provider '{provider}' — check {prefix}_TYPE")
+            print(f"  ! {toggle}: unknown provider '{provider}' - check {prefix}_TYPE")
         else:
             missing = [f["id"] for f in rule.get("fields") or []
                        if f.get("required") and f["id"] not in config]
             if missing:
-                print(f"  ! {toggle}: {prefix}_CONFIG is missing required fields: "
-                      f"{', '.join(missing)} — the integration is saved but will not work")
+                print(f"  {toggle}: skipped - {prefix}_CONFIG is missing required fields: "
+                      f"{', '.join(missing)}. Add them to turn it on.")
+                continue
 
         # reuse an existing integration with the same type + name
         for item in api.call("GET", "/api/integrations", params={"category": category}) or []:
             if item.get("type") == provider and item.get("name") == name:
-                print(f"  {toggle}: {category}/{provider} '{name}' already exists, reused")
+                print(f"  {toggle}: {category}/{provider} '{name}' already exists, reused "
+                      f"({item.get('integrationId') or item.get('id')})")
                 break
         else:
             body = {"name": name, "type": provider, "category": category, "config": config,
@@ -363,6 +377,10 @@ def run_api_processor():
     config = {}
     if action == "http":
         config["url"] = require("RUN_API_URL")
+        if has_placeholder(config["url"]):
+            print(f"  ON_RUN_API: skipped - RUN_API_URL is still the example URL ({config['url']}). "
+                  "Put your own URL in to turn it on.")
+            return None
         config["method"] = env("RUN_API_METHOD", "POST").upper()
         body = env("RUN_API_BODY")
         if body:
@@ -413,6 +431,10 @@ def monitoring_processor():
         sys.exit("MONITORING_CONFIG must be a JSON object")
     name = env("MONITORING_NAME") or config.get("name") or f"builder-{provider}"
     config.setdefault("name", name)
+    if has_placeholder(config):
+        print("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). "
+              "Put your real settings in to turn it on.")
+        return None
     return {
         "category": "monitoring",
         "type": provider,
@@ -472,7 +494,7 @@ def automation_body(name, pairs, options, integrity, is_dir, schedule, processor
         # one-time "upcoming" run)
         "isUpcoming": False,
     }
-    # workflow id shared by the chain (generated when FLOW_ID is blank)
+    # workflow id shared by the chain; main() replaces it with the previous automation's when FLOW_ID is blank
     body["flowId"] = env("FLOW_ID") or f"builder-flow-{int(time.time())}"
     if processors:
         body["processors"] = processors
@@ -491,7 +513,11 @@ def main():
 
     pairs = device_pairs()
     is_dir = env_bool("SOURCE_IS_DIR", True)
-    name = env("NAME") or "send-matching-one-after-transfer-follow-up"
+    # Automation names must be unique in the workspace and at most 30 characters.
+    # Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+    name = env("NAME") or "builder-" + datetime.now().strftime("%y%m%d%H%M%S")
+    if len(name) > 30:
+        sys.exit(f"NAME must be 30 characters or fewer (got {len(name)}): {name}")
     options, integrity = file_options()
     processors = after_transfer_processors()
 
@@ -508,8 +534,19 @@ def main():
 
         body = automation_body(name, pairs, options, integrity, is_dir, build_schedule(), processors)
 
+        # Join the previous automation's workflow: same flowId (unless FLOW_ID is set) and the next step.
+        try:
+            prev = api.call("GET", f"/api/automations/{quote(str(env('PREV_AUTOMATION_ID')), safe='')}") or {}
+        except ApiError as exc:
+            print(f"  note: could not read the previous automation ({exc}); using a new workflow id")
+            prev = {}
+        if not env("FLOW_ID") and prev.get("flowId"):
+            body["flowId"] = prev["flowId"]
+        if isinstance(prev.get("step"), int):
+            body["step"] = prev["step"] + 1
+
         automation_id = api.call("POST", "/api/automations", body)["automationId"]
-        print(f"automation created: {automation_id}")
+        print(f"automation created: {automation_id}  (name: {name})")
         print(f"  chained after automation: {env('PREV_AUTOMATION_ID')} (flowId {body.get('flowId')})")
 
     except ApiError as exc:

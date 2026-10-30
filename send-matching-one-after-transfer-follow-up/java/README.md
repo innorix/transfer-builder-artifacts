@@ -98,9 +98,9 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `/data/incoming` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-matching-one-after-transfer-follow-up` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `PREV_AUTOMATION_ID` | ✔ | — | The automation this one runs after |
-| `FLOW_ID` |  | — | Workflow ID shared by the chain (blank = generated) |
+| `FLOW_ID` |  | — | Workflow ID shared by the chain (blank = the previous automation's); the step is set to the previous one + 1 |
 | `SCHEDULE_TZ` |  | `Asia/Seoul` | Timezone of the automation |
 | `FILTER_EXT` |  | `exe,msi,bat` | Extension list for the Type Filter |
 | `FILTER_MODE` |  | `deny` | `allow` = only these pass · `deny` = these are blocked |
@@ -149,7 +149,7 @@ Before execution, review any enabled options, including message notifications, v
 
 When an option such as `ON_MESSAGE` or `ON_VIRUS_SCAN` is enabled, the program may create or reuse a workspace-level integration. Provider-specific configuration may be required. Check the corresponding `*_CONFIG` value and consult the provider's requirements; the API endpoint `GET /api/integrations/rules/{type}` lists required integration fields.
 
-Do not assume that `{}` is sufficient for an enabled integration. If required fields are missing, the program may report a warning and the integration may be saved without working correctly.
+Do not assume that `{}` is sufficient for an enabled integration. If required fields are missing, or a `*_CONFIG` still has a placeholder such as `XXX`, the program skips that follow-up for this run and prints why; the transfer itself still runs.
 
 ## 3. Configure Authentication
 

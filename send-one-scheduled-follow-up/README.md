@@ -44,7 +44,7 @@ Tick these off first. Everything below is done in the INNORIX Platform console (
    | Python | Python 3.8+ and `pip install requests` |
    | Node.js | Node.js 18+ (no packages to install) |
    | Java | Java 11+ (no build tool needed) |
-   | C# | .NET 8 SDK |
+   | C# | .NET 8 SDK or later |
 
 ---
 
@@ -86,7 +86,7 @@ These are the parts of that file that matter for this example (the full file als
 #   INNORIX_ACCESS_TOKEN  short-lived JWT          -> sent as Authorization: Bearer
 #   INNORIX_EMAIL + INNORIX_PASSWORD               -> the script logs in for a token
 INNORIX_API_KEY=
-# INNORIX_WORKSPACE_ID=
+INNORIX_WORKSPACE_ID=          # Workspace ID (Developer dialog, next to the API key)
 
 # ── Devices ─────────────────────────────────────────────────────────────
 # Use each device's deviceId (in the product: Devices -> select the device -> the ID at the top-right).
@@ -95,7 +95,7 @@ SOURCE_PATH=/data/out
 TARGET_ID=<deviceId>
 TARGET_PATH=/data/incoming
 SOURCE_IS_DIR=true            # false when the source path is a single file
-NAME=send-one-scheduled-follow-up
+NAME=                         # automation name: unique in the workspace, 30 characters max (blank = builder-<yymmddHHMMSS>, new every run)
 
 # ── When it runs ────────────────────────────────────────────────────────
 # Once, at a specific date and time (local to SCHEDULE_TZ).
@@ -114,7 +114,8 @@ INTEGRITY=true                # verify each file after the transfer
 NOTIFY_EVENTS=completed,error
 
 # Message (slack, microsoft_teams, discord, telegram, ...) — a workspace-wide integration.
-#   Slack needs webhookUrl (and channel) in MESSAGE_CONFIG — without them it is saved but sends nothing.
+#   Slack needs webhookUrl (and channel) in MESSAGE_CONFIG. While a *_CONFIG still has a placeholder (XXX)
+#   or misses a required field, that action is skipped for the run; the transfer itself still runs.
 #   MESSAGE_EVENTS overrides NOTIFY_EVENTS for this action only (blank = NOTIFY_EVENTS).
 ON_MESSAGE=true
 MESSAGE_TYPE=slack
@@ -142,7 +143,7 @@ VIRUS_SCAN_CONFIG={"scanTiming":"before_transfer_source","onDetection":"block_tr
 | Key | Put here | Where to find it |
 |---|---|---|
 | `INNORIX_API_KEY` | Your personal API key | Console → profile menu (bottom-left) → **Developer** |
-| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Uncomment and set it if your account has more than one workspace |
+| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Set it if your account has more than one workspace |
 | `SOURCE_ID` / `TARGET_ID` | Device IDs | Console → **Devices** → select device → ID at top-right |
 | `SOURCE_PATH` | Folder on the source device | Any existing folder; use `/` even on Windows (`C:/data/out`) |
 | `TARGET_PATH` | Folder on the target device | Created if missing; not `/` or empty |
@@ -193,21 +194,22 @@ To use a different `.env`, pass its path: `python combo_builder.py path/to/other
 integrations:
   ON_MESSAGE: notification/slack 'builder-message-slack' created (I2025…)
   ON_VIRUS_SCAN: security/microsoft_defender 'builder-virus-scan-defender' created (I2025…)
-automation created: A2025…
+automation created: A2025…  (name: builder-261030…)
   schedule: once at 2026-11-02T09:00:00
 ```
 
-If you see a line like this, the follow-up action was saved but is not yet usable:
+A follow-up action that is not set up yet is skipped for this run, and the transfer still runs. The script says which one and why:
 
 ```text
-  ! ON_MESSAGE: MESSAGE_CONFIG is missing required fields: webhookUrl — the integration is saved but will not work
+  ON_MESSAGE: skipped - MESSAGE_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.
+  ON_MESSAGE: skipped - MESSAGE_CONFIG is missing required fields: webhookUrl. Add them to turn it on.
 ```
 
-Add the listed fields to the JSON in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) and run again. The script reuses the integration it already created, so running twice is safe.
+Put your real values in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) and run again. An integration the script already created (same type and name) is reused, but each run creates a new automation.
 
 ### Confirm the result
 
-1. **Right away, in the console:** open **Automations**; `send-one-scheduled-follow-up` is listed with its next run at the time you set. If the time or day looks wrong, `SCHEDULE_TZ` does not match the zone you meant.
+1. **Right away, in the console:** open **Automations**; the new automation (`builder-<yymmddHHMMSS>`, or your `NAME`) is listed with its next run at the time you set. If the time or day looks wrong, `SCHEDULE_TZ` does not match the zone you meant.
 2. **At the scheduled time:** the run appears under **Transfers**, then **History** once complete. Slack gets the start and completion messages.
 3. **Files arrived:** the files are in `TARGET_PATH` on the target device.
 4. **Afterwards:** the automation stays in **Automations** but will not run again. Delete it, or edit its schedule in the console.
@@ -224,7 +226,7 @@ Add the listed fields to the JSON in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) a
 | `API error 404` / device not found | A device ID is wrong or belongs to another workspace. Copy it again from **Devices**. |
 | It ran at the wrong hour or day | `SCHEDULE_TZ` must be the zone `SCHEDULE_AT` is written in. Do not add `Z` or `+09:00` to `SCHEDULE_AT`. |
 | Nothing happened at the time | The time was already in the past when you ran the script, or a device was offline at that moment. Check **Automations** → the run log. |
-| `… is missing required fields` | Add the listed fields to the `*_CONFIG` JSON. To see all fields a provider needs: `GET /api/integrations/rules/<type>`. |
+| `skipped - … placeholder value (XXX)` / `skipped - … missing required fields` | That follow-up was turned off for this run; the transfer still ran. Put real values in the `*_CONFIG` JSON. To see all fields a provider needs: `GET /api/integrations/rules/<type>`. |
 | The files are not scanned | Only `VIRUS_SCAN_TYPE=microsoft_defender` scans today; other scanners are saved but do nothing. Defender must be present on the source device. |
 | `SAVE_PATH must be root|date|device` / `DUPLICATE_ACTION must be …` | Use one of the listed values exactly as written. |
 | `cannot reach https://app.innorix.com` | Network or proxy. Node.js behind a proxy: `NODE_USE_ENV_PROXY=1 node combo_builder.js` (Node 22.21+ / 24+). |

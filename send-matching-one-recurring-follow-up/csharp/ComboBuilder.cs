@@ -275,7 +275,7 @@ static class ComboBuilder
         if (minMb != null)
         {
             fo["fileSize"] = Ob("size", (long)(minMb.Value * 1024 * 1024), "over", true, "equal", true);
-            if (maxMb != null) Console.WriteLine($"  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB ({minMb}MB) is applied and FILTER_MAX_MB ({maxMb}MB) is IGNORED, so larger files will be transferred");
+            if (maxMb != null) Console.WriteLine($"  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB ({minMb}MB) is applied and FILTER_MAX_MB ({maxMb}MB) is IGNORED, so larger files will be transferred");
         }
         else if (maxMb != null) fo["fileSize"] = Ob("size", (long)(maxMb.Value * 1024 * 1024), "over", false, "equal", true);
         if (fo.Count > 0) options["send-fileoption"] = fo;
@@ -336,6 +336,13 @@ static class ComboBuilder
         return m;
     }
 
+    // Settings still holding the .env placeholders (XXX, example.com) are not real yet.
+    static bool HasPlaceholder(object? value)
+    {
+        var text = value as string ?? ToJson(value);
+        return text.Contains("XXX") || text.Contains("example.com");
+    }
+
     static void EnsureIntegrations(Api api)
     {
         foreach (var row in INTEGRATIONS)
@@ -348,24 +355,33 @@ static class ComboBuilder
             var name = Env(prefix + "_NAME") ?? (config.TryGetValue("name", out var cn) ? cn?.ToString() : null) ?? $"builder-{provider}";
             if (!config.ContainsKey("name")) config["name"] = name;
 
-            // warn about missing required fields (the server saves it anyway, but it won't work)
+            // A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+            // being saved as an integration that cannot work.
+            if (HasPlaceholder(config))
+            {
+                Console.WriteLine($"  {toggle}: skipped - {prefix}_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+                continue;
+            }
             var rules = api.Call("GET", $"/api/integrations/rules/{provider}") as JsonObject;
             JsonNode? rule = rules?[provider] ?? rules?.FirstOrDefault().Value;
-            if (rule == null) Console.WriteLine($"  ! {toggle}: unknown provider '{provider}' — check {prefix}_TYPE");
+            if (rule == null) Console.WriteLine($"  ! {toggle}: unknown provider '{provider}' - check {prefix}_TYPE");
             else
             {
                 var missing = new List<string>();
                 foreach (var f in (rule["fields"] as JsonArray) ?? new JsonArray())
                     if (f?["required"]?.GetValue<bool>() == true && !config.ContainsKey(f?["id"]?.ToString() ?? "")) missing.Add(f?["id"]?.ToString() ?? "");
                 if (missing.Count > 0)
-                    Console.WriteLine($"  ! {toggle}: {prefix}_CONFIG is missing required fields: {string.Join(", ", missing)} — the integration is saved but will not work");
+                {
+                    Console.WriteLine($"  {toggle}: skipped - {prefix}_CONFIG is missing required fields: {string.Join(", ", missing)}. Add them to turn it on.");
+                    continue;
+                }
             }
 
             // reuse an existing integration with the same type + name
             bool reused = false;
             foreach (var it in (api.Call("GET", "/api/integrations", null, new() { ["category"] = category }) as JsonArray) ?? new JsonArray())
                 if (it?["type"]?.ToString() == provider && it?["name"]?.ToString() == name)
-                { Console.WriteLine($"  {toggle}: {category}/{provider} '{name}' already exists, reused"); reused = true; break; }
+                { Console.WriteLine($"  {toggle}: {category}/{provider} '{name}' already exists, reused ({it?["integrationId"] ?? it?["id"]})"); reused = true; break; }
             if (reused) continue;
 
             var reqBody = Ob("name", name, "type", provider, "category", category, "config", config, "notificationConfig", Ob("events", events));
@@ -391,6 +407,11 @@ static class ComboBuilder
         if (action == "http")
         {
             config["url"] = Require("RUN_API_URL");
+            if (HasPlaceholder(config["url"]))
+            {
+                Console.WriteLine($"  ON_RUN_API: skipped - RUN_API_URL is still the example URL ({config["url"]}). Put your own URL in to turn it on.");
+                return null;
+            }
             config["method"] = Env("RUN_API_METHOD", "POST")!.ToUpperInvariant();
             var body = Env("RUN_API_BODY");
             if (!string.IsNullOrEmpty(body)) config["body"] = EnvJson("RUN_API_BODY");
@@ -425,6 +446,11 @@ static class ComboBuilder
         var config = EnvJson("MONITORING_CONFIG");
         var name = Env("MONITORING_NAME") ?? (config.TryGetValue("name", out var cn) ? cn?.ToString() : null) ?? $"builder-{provider}";
         if (!config.ContainsKey("name")) config["name"] = name;
+        if (HasPlaceholder(config))
+        {
+            Console.WriteLine("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+            return null;
+        }
         return Ob("category", "monitoring", "type", provider, "name", name, "config", config, "notificationConfig", Ob("events", NotifyEvents("MONITORING")));
     }
 
@@ -563,7 +589,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-matching-one-recurring-follow-up";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
         var processors = AfterTransferProcessors();
 
@@ -578,7 +607,7 @@ static class ComboBuilder
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule(), processors);
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             var s = new Obj((Obj)((Arr)body["schedules"]!)[0]!); s.Remove("startDate"); s.Remove("startDateType");
             Console.WriteLine($"  repeat: every {Env("REPEAT_EVERY", "day")} {ToJson(s)}");
             return 0;

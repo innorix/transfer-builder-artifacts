@@ -83,7 +83,7 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `/data/incoming` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-matching-one-recurring` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `REPEAT_EVERY` |  | `week` | `hour` · `day` · `week` · `month` |
 | `REPEAT_WEEKDAY` |  | `monday` | `week`: `sunday`…`saturday`, or a list `mon,wed,fri` |
 | `REPEAT_DAY_OF_MONTH` |  | `1` | `month`: `1`–`31`, or a list `1,15`; `last` = last day |

@@ -81,11 +81,11 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `SOURCE_ID` | ✔ | `<deviceId>` | Source device ID |
 | `SOURCE_PATH` | ✔ | `C:/data/out` | Path on the source device |
 | `TARGET_IDS` | ✔ | `<deviceId>,<deviceId>,<deviceId>` | Target device IDs, comma separated |
-| `TARGET_PATHS` | ✔ | `C:/incoming,/data/incoming,/data/incoming` | One path for every target, or one per target in the same order |
+| `TARGET_PATHS` | ✔ | `C:/incoming,/data/incoming,/data/incoming` | One path for every target, or one per target in the same order (a JSON array such as `["C:/Data, 2026/in","/data/in"]` when a path contains a comma) |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-many-after-transfer` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `PREV_AUTOMATION_ID` | ✔ | — | The automation this one runs after |
-| `FLOW_ID` |  | — | Workflow ID shared by the chain (blank = generated) |
+| `FLOW_ID` |  | — | Workflow ID shared by the chain (blank = the previous automation's); the step is set to the previous one + 1 |
 | `SCHEDULE_TZ` |  | `Asia/Seoul` | Timezone of the automation |
 | `SAVE_PATH` |  | `root` | `root` (no subfolder) · `date` (run-date subfolder) · `device` (subfolder per source device name) |
 | `DUPLICATE_ACTION` |  | `overwrite` | `overwrite` · `rename` · `skip` when the target has a file with the same name |

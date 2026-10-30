@@ -83,7 +83,7 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `/data/incoming` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-one-now-follow-up` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `WAIT` |  | `true` | Wait for the run to finish and print the result |
 | `WAIT_TIMEOUT` |  | `3600` | Seconds to wait for the run to finish |
 | `APPEAR_WAIT` |  | `120` | Seconds to wait for the run to start |

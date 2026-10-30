@@ -203,6 +203,21 @@ static class ComboBuilder
 
     // ============================================================== devices
     // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+    // *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    //   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+    static List<string> EnvPathList(string key)
+    {
+        var v = Env(key);
+        if (v != null && v.StartsWith("["))
+        {
+            JsonArray? list = null;
+            try { list = JsonNode.Parse(v) as JsonArray; } catch (Exception e) { Fail($"{key} must be a JSON array of paths: {e.Message}"); }
+            if (list == null) Fail($"{key} must be a JSON array of paths");
+            return list!.Select(x => x?.ToString().Trim() ?? "").Where(x => x.Length > 0).ToList();
+        }
+        return EnvList(key);
+    }
+
     static List<string> ExpandPaths(List<string> paths, int count, string pathsKey, string idsKey)
     {
         if (paths.Count == 0) Fail($"{pathsKey} is required (one path, or one per {idsKey})");
@@ -218,7 +233,7 @@ static class ComboBuilder
         string source = Require("SOURCE_ID"), sourcePath = Require("SOURCE_PATH");
         var targets = EnvList("TARGET_IDS");
         if (targets.Count == 0) Fail("missing required setting in .env: TARGET_IDS");
-        var paths = ExpandPaths(EnvList("TARGET_PATHS"), targets.Count, "TARGET_PATHS", "TARGET_IDS");
+        var paths = ExpandPaths(EnvPathList("TARGET_PATHS"), targets.Count, "TARGET_PATHS", "TARGET_IDS");
         var pairs = new List<string[]>();
         for (int i = 0; i < targets.Count; i++) pairs.Add(new[] { source, sourcePath, targets[i], paths[i] });
         return pairs;
@@ -252,7 +267,7 @@ static class ComboBuilder
         if (minMb != null)
         {
             fo["fileSize"] = Ob("size", (long)(minMb.Value * 1024 * 1024), "over", true, "equal", true);
-            if (maxMb != null) Console.WriteLine($"  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB ({minMb}MB) is applied and FILTER_MAX_MB ({maxMb}MB) is IGNORED, so larger files will be transferred");
+            if (maxMb != null) Console.WriteLine($"  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB ({minMb}MB) is applied and FILTER_MAX_MB ({maxMb}MB) is IGNORED, so larger files will be transferred");
         }
         else if (maxMb != null) fo["fileSize"] = Ob("size", (long)(maxMb.Value * 1024 * 1024), "over", false, "equal", true);
         if (fo.Count > 0) options["send-fileoption"] = fo;
@@ -306,7 +321,13 @@ static class ComboBuilder
     // them the server falls back to its own default clock (12 pm UTC) and runs at the wrong hour.
     static Obj BuildSchedule()
     {
+        // 2026-11-02T09:00:00, local to SCHEDULE_TZ. A space instead of T is accepted; anything else
+        // would leave the clock fields empty and the server would pick its default time (12 pm UTC).
         var at = Require("SCHEDULE_AT");
+        int sp = at.IndexOf(' ');
+        if (sp >= 0) at = at.Substring(0, sp) + "T" + at.Substring(sp + 1);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(at, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$"))
+            Fail($"SCHEDULE_AT must look like 2026-11-02T09:00:00 (local to SCHEDULE_TZ, without Z or +09:00), got: {Env("SCHEDULE_AT")}");
         var sc = Ob("type", "none", "startDateType", "specific", "startDate", at, "timezone", Env("SCHEDULE_TZ", "Asia/Seoul"));
         foreach (var kv in ClockFrom(at)) sc[kv.Key] = kv.Value;
         return sc;
@@ -350,7 +371,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-matching-many-scheduled";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
 
         var api = new Api();
@@ -362,7 +386,7 @@ static class ComboBuilder
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule());
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             Console.WriteLine($"  schedule: once at {Env("SCHEDULE_AT")}");
             return 0;
         }

@@ -313,6 +313,21 @@ public class ComboBuilder {
 
     // ============================================================== devices
     // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+    // *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    //   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+    static List<String> envPathList(String key) {
+        String v = env(key);
+        if (v != null && v.startsWith("[")) {
+            Object parsed;
+            try { parsed = Json.parse(v); } catch (RuntimeException e) { fail(key + " must be a JSON array of paths"); return null; }
+            if (!(parsed instanceof List)) fail(key + " must be a JSON array of paths");
+            List<String> out = new ArrayList<>();
+            for (Object o : (List<?>) parsed) if (o != null && !o.toString().trim().isEmpty()) out.add(o.toString().trim());
+            return out;
+        }
+        return envList(key);
+    }
+
     static List<String> expandPaths(List<String> paths, int count, String pathsKey, String idsKey) {
         if (paths.isEmpty()) fail(pathsKey + " is required (one path, or one per " + idsKey + ")");
         if (paths.size() == 1) { List<String> out = new ArrayList<>(); for (int i = 0; i < count; i++) out.add(paths.get(0)); return out; }
@@ -326,7 +341,7 @@ public class ComboBuilder {
         String target = require("TARGET_ID"), targetPath = require("TARGET_PATH");
         List<String> sources = envList("SOURCE_IDS");
         if (sources.isEmpty()) fail("missing required setting in .env: SOURCE_IDS");
-        List<String> paths = expandPaths(envList("SOURCE_PATHS"), sources.size(), "SOURCE_PATHS", "SOURCE_IDS");
+        List<String> paths = expandPaths(envPathList("SOURCE_PATHS"), sources.size(), "SOURCE_PATHS", "SOURCE_IDS");
         List<String[]> pairs = new ArrayList<>();
         for (int i = 0; i < sources.size(); i++)
             pairs.add(new String[]{sources.get(i), paths.get(i), target, targetPath});
@@ -360,7 +375,7 @@ public class ComboBuilder {
         Double minMb = envDouble("FILTER_MIN_MB"), maxMb = envDouble("FILTER_MAX_MB");
         if (minMb != null) {
             fo.put("fileSize", obj("size", (long) (minMb * 1024 * 1024), "over", true, "equal", true));
-            if (maxMb != null) System.out.println("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB ("
+            if (maxMb != null) System.out.println("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB ("
                     + minMb + "MB) is applied and FILTER_MAX_MB (" + maxMb + "MB) is IGNORED, so larger files will be transferred");
         } else if (maxMb != null) {
             fo.put("fileSize", obj("size", (long) (maxMb * 1024 * 1024), "over", false, "equal", true));
@@ -464,7 +479,7 @@ public class ComboBuilder {
             if (changed) { lastState = state; lastChange = now; }
             if (changed || now - lastBeat >= 15000) {
                 long stalled = (now - lastChange) / 1000;
-                String note = stalled >= 60 ? "  — no progress for " + stalled + "s; check the target agent/connection" : "";
+                String note = stalled >= 60 ? "  - no progress for " + stalled + "s; check the target agent/connection" : "";
                 System.out.println("    status: " + STATUS.getOrDefault(status, String.valueOf(status)) + " (" + percent + "%)  ["
                         + ((now - start) / 1000) + "s elapsed]" + note);
                 lastBeat = now;
@@ -475,7 +490,7 @@ public class ComboBuilder {
             Thread.sleep(3000);
         }
         throw new RuntimeException("transfer " + monitorId + " did not finish within " + timeoutSec
-                + "s (still running — raise WAIT_TIMEOUT, or set WAIT=false to not wait)");
+                + "s (still running - raise WAIT_TIMEOUT, or set WAIT=false to not wait)");
     }
 
     // Non-transfer summary row kinds in the active list — skip these; a real transfer
@@ -499,6 +514,21 @@ public class ComboBuilder {
         return ids;
     }
 
+    // A run that already finished has left the active list; it is in the execution log instead
+    // (GET /api/automations/{id}/executions, data = [ {monitorId, status, ...} ]).
+    static List<String> finishedMonitorIds(Api api, String automationId) {
+        Object result;
+        try { result = api.call("GET", "/api/automations/" + URLEncoder.encode(automationId, StandardCharsets.UTF_8) + "/executions"); }
+        catch (ApiError e) { return new ArrayList<>(); }
+        List<Object> records = result instanceof List ? asList(result) : asList(asMap(result).get("data"));
+        List<String> ids = new ArrayList<>();
+        for (Object rec : records) {
+            Object m = asMap(rec).get("monitorId");
+            if (m != null) ids.add(m.toString());
+        }
+        return ids;
+    }
+
     static List<String> resolveMonitorIds(Api api, String automationId, int expected, int appearWait) throws InterruptedException {
         // Poll until the run(s) start and collect their monitorIds (accumulated across polls,
         // so a short transfer that finishes between polls is not missed).
@@ -506,6 +536,8 @@ public class ComboBuilder {
         List<String> seen = new ArrayList<>();
         while (true) {
             for (String mid : activeMonitorIds(api, automationId)) if (!seen.contains(mid)) seen.add(mid);
+            if (seen.size() < expected)
+                for (String mid : finishedMonitorIds(api, automationId)) if (!seen.contains(mid)) seen.add(mid);
             if (seen.size() >= expected) return seen.subList(0, expected);
             if ((System.currentTimeMillis() - start) / 1000 >= appearWait) return seen;
             System.out.println("    waiting for the run to start... (" + seen.size() + "/" + expected + ") ["
@@ -524,7 +556,7 @@ public class ComboBuilder {
         int appearWait = envInt("APPEAR_WAIT", 120);
         List<String> monitorIds = resolveMonitorIds(api, automationId, expected, appearWait);
         if (monitorIds.isEmpty()) {
-            System.out.println("  ERROR: no transfer started within " + appearWait + "s — the automation was created "
+            System.out.println("  ERROR: no transfer started within " + appearWait + "s - the automation was created "
                     + "but nothing ran. Check GET /api/transfers?automationId=" + automationId);
             return 1;
         }
@@ -533,7 +565,7 @@ public class ComboBuilder {
             System.out.println("  ERROR: only " + monitorIds.size() + " of " + expected + " transfer(s) started within "
                     + appearWait + "s (raise APPEAR_WAIT if the devices are slow to pick the run up)");
         }
-        System.out.println("  run started: " + monitorIds.size() + " transfer(s) — " + String.join(", ", monitorIds));
+        System.out.println("  run started: " + monitorIds.size() + " transfer(s) - " + String.join(", ", monitorIds));
         int failed = 0;
         for (String monitorId : monitorIds) {
             Map<String, Object> detail = waitFor(api, monitorId, envInt("WAIT_TIMEOUT", 3600));
@@ -555,7 +587,10 @@ public class ComboBuilder {
 
         List<String[]> pairs = devicePairs();
         boolean isDir = envBool("SOURCE_IS_DIR", true);
-        String name = env("NAME", "collect-matching-many-now");
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        String name = env("NAME", "builder-" + new java.text.SimpleDateFormat("yyMMddHHmmss").format(new java.util.Date()));
+        if (name.length() > 30) fail("NAME must be 30 characters or fewer (got " + name.length() + "): " + name);
         Object[] fo = fileOptions();
         @SuppressWarnings("unchecked") Map<String, Object> options = (Map<String, Object>) fo[0];
         boolean integrity = (Boolean) fo[1];
@@ -568,7 +603,7 @@ public class ComboBuilder {
             Map<String, Object> body = automationBody(name, pairs, options, integrity, isDir, buildSchedule());
 
             String automationId = asStr(asMap(api.call("POST", "/api/automations", body, null)).get("automationId"));
-            System.out.println("automation created: " + automationId);
+            System.out.println("automation created: " + automationId + "  (name: " + name + ")");
             System.exit(waitForRun(api, automationId, pairs.size()));
         } catch (ApiError e) {
             fail("API error " + e.status + ": " + e.getMessage());

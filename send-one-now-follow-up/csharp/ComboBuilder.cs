@@ -313,6 +313,13 @@ static class ComboBuilder
         return m;
     }
 
+    // Settings still holding the .env placeholders (XXX, example.com) are not real yet.
+    static bool HasPlaceholder(object? value)
+    {
+        var text = value as string ?? ToJson(value);
+        return text.Contains("XXX") || text.Contains("example.com");
+    }
+
     static void EnsureIntegrations(Api api)
     {
         foreach (var row in INTEGRATIONS)
@@ -325,24 +332,33 @@ static class ComboBuilder
             var name = Env(prefix + "_NAME") ?? (config.TryGetValue("name", out var cn) ? cn?.ToString() : null) ?? $"builder-{provider}";
             if (!config.ContainsKey("name")) config["name"] = name;
 
-            // warn about missing required fields (the server saves it anyway, but it won't work)
+            // A follow-up that is not set up yet is skipped (the transfer still runs) instead of
+            // being saved as an integration that cannot work.
+            if (HasPlaceholder(config))
+            {
+                Console.WriteLine($"  {toggle}: skipped - {prefix}_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+                continue;
+            }
             var rules = api.Call("GET", $"/api/integrations/rules/{provider}") as JsonObject;
             JsonNode? rule = rules?[provider] ?? rules?.FirstOrDefault().Value;
-            if (rule == null) Console.WriteLine($"  ! {toggle}: unknown provider '{provider}' — check {prefix}_TYPE");
+            if (rule == null) Console.WriteLine($"  ! {toggle}: unknown provider '{provider}' - check {prefix}_TYPE");
             else
             {
                 var missing = new List<string>();
                 foreach (var f in (rule["fields"] as JsonArray) ?? new JsonArray())
                     if (f?["required"]?.GetValue<bool>() == true && !config.ContainsKey(f?["id"]?.ToString() ?? "")) missing.Add(f?["id"]?.ToString() ?? "");
                 if (missing.Count > 0)
-                    Console.WriteLine($"  ! {toggle}: {prefix}_CONFIG is missing required fields: {string.Join(", ", missing)} — the integration is saved but will not work");
+                {
+                    Console.WriteLine($"  {toggle}: skipped - {prefix}_CONFIG is missing required fields: {string.Join(", ", missing)}. Add them to turn it on.");
+                    continue;
+                }
             }
 
             // reuse an existing integration with the same type + name
             bool reused = false;
             foreach (var it in (api.Call("GET", "/api/integrations", null, new() { ["category"] = category }) as JsonArray) ?? new JsonArray())
                 if (it?["type"]?.ToString() == provider && it?["name"]?.ToString() == name)
-                { Console.WriteLine($"  {toggle}: {category}/{provider} '{name}' already exists, reused"); reused = true; break; }
+                { Console.WriteLine($"  {toggle}: {category}/{provider} '{name}' already exists, reused ({it?["integrationId"] ?? it?["id"]})"); reused = true; break; }
             if (reused) continue;
 
             var reqBody = Ob("name", name, "type", provider, "category", category, "config", config, "notificationConfig", Ob("events", events));
@@ -368,6 +384,11 @@ static class ComboBuilder
         if (action == "http")
         {
             config["url"] = Require("RUN_API_URL");
+            if (HasPlaceholder(config["url"]))
+            {
+                Console.WriteLine($"  ON_RUN_API: skipped - RUN_API_URL is still the example URL ({config["url"]}). Put your own URL in to turn it on.");
+                return null;
+            }
             config["method"] = Env("RUN_API_METHOD", "POST")!.ToUpperInvariant();
             var body = Env("RUN_API_BODY");
             if (!string.IsNullOrEmpty(body)) config["body"] = EnvJson("RUN_API_BODY");
@@ -402,6 +423,11 @@ static class ComboBuilder
         var config = EnvJson("MONITORING_CONFIG");
         var name = Env("MONITORING_NAME") ?? (config.TryGetValue("name", out var cn) ? cn?.ToString() : null) ?? $"builder-{provider}";
         if (!config.ContainsKey("name")) config["name"] = name;
+        if (HasPlaceholder(config))
+        {
+            Console.WriteLine("  ON_MONITORING: skipped - MONITORING_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.");
+            return null;
+        }
         return Ob("category", "monitoring", "type", provider, "name", name, "config", config, "notificationConfig", Ob("events", NotifyEvents("MONITORING")));
     }
 
@@ -474,7 +500,7 @@ static class ComboBuilder
             if (changed || now - lastBeat >= 15000)
             {
                 long stalled = (now - lastChange) / 1000;
-                var note = stalled >= 60 ? $"  — no progress for {stalled}s; check the target agent/connection" : "";
+                var note = stalled >= 60 ? $"  - no progress for {stalled}s; check the target agent/connection" : "";
                 Console.WriteLine($"    status: {(status != null && STATUS.ContainsKey(status.Value) ? STATUS[status.Value] : status?.ToString())} ({percentStr}%)  [{(now - start) / 1000}s elapsed]{note}");
                 lastBeat = now;
             }
@@ -482,7 +508,7 @@ static class ComboBuilder
             if (isTerminal) return detail;
             Thread.Sleep(3000);
         }
-        throw new Exception($"transfer {monitorId} did not finish within {timeoutSec}s (still running — raise WAIT_TIMEOUT, or set WAIT=false to not wait)");
+        throw new Exception($"transfer {monitorId} did not finish within {timeoutSec}s (still running - raise WAIT_TIMEOUT, or set WAIT=false to not wait)");
     }
 
     // Non-transfer summary row kinds in the active list — skip these; a real transfer
@@ -507,6 +533,17 @@ static class ComboBuilder
         return ids;
     }
 
+    // A run that already finished has left the active list; it is in the execution log instead
+    // (GET /api/automations/{id}/executions, data = [ {monitorId, status, ...} ]).
+    static List<string> FinishedMonitorIds(Api api, string automationId)
+    {
+        JsonNode? result;
+        try { result = api.Call("GET", $"/api/automations/{Uri.EscapeDataString(automationId)}/executions"); }
+        catch (ApiError) { return new List<string>(); }
+        var records = result as JsonArray ?? result?["data"] as JsonArray ?? new JsonArray();
+        return records.Select(r => r?["monitorId"]?.ToString()).Where(m => !string.IsNullOrEmpty(m)).Select(m => m!).ToList();
+    }
+
     static List<string> ResolveMonitorIds(Api api, string automationId, int expected, int appearWait)
     {
         // Poll until the run(s) start and collect their monitorIds (accumulated across polls,
@@ -516,6 +553,8 @@ static class ComboBuilder
         while (true)
         {
             foreach (var mid in ActiveMonitorIds(api, automationId)) if (!seen.Contains(mid)) seen.Add(mid);
+            if (seen.Count < expected)
+                foreach (var mid in FinishedMonitorIds(api, automationId)) if (!seen.Contains(mid)) seen.Add(mid);
             if (seen.Count >= expected) return seen.GetRange(0, expected);
             if ((Now() - start) / 1000 >= appearWait) return seen;
             Console.WriteLine($"    waiting for the run to start... ({seen.Count}/{expected}) [{(Now() - start) / 1000}s]");
@@ -532,13 +571,13 @@ static class ComboBuilder
         var monitorIds = ResolveMonitorIds(api, automationId, expected, appearWait);
         if (monitorIds.Count == 0)
         {
-            Console.WriteLine($"  ERROR: no transfer started within {appearWait}s — the automation was created but nothing ran. Check GET /api/transfers?automationId={automationId}");
+            Console.WriteLine($"  ERROR: no transfer started within {appearWait}s - the automation was created but nothing ran. Check GET /api/transfers?automationId={automationId}");
             return 1;
         }
         var missing = expected - monitorIds.Count;
         if (missing > 0)
             Console.WriteLine($"  ERROR: only {monitorIds.Count} of {expected} transfer(s) started within {appearWait}s (raise APPEAR_WAIT if the devices are slow to pick the run up)");
-        Console.WriteLine($"  run started: {monitorIds.Count} transfer(s) — {string.Join(", ", monitorIds)}");
+        Console.WriteLine($"  run started: {monitorIds.Count} transfer(s) - {string.Join(", ", monitorIds)}");
         int failed = 0;
         foreach (var monitorId in monitorIds)
         {
@@ -560,7 +599,10 @@ static class ComboBuilder
 
         var pairs = DevicePairs();
         bool isDir = EnvBool("SOURCE_IS_DIR", true);
-        var name = Env("NAME") ?? "send-one-now-follow-up";
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        var name = Env("NAME") ?? "builder-" + DateTime.Now.ToString("yyMMddHHmmss", CultureInfo.InvariantCulture);
+        if (name.Length > 30) Fail($"NAME must be 30 characters or fewer (got {name.Length}): {name}");
         var (options, integrity) = FileOptions();
         var processors = AfterTransferProcessors();
 
@@ -575,7 +617,7 @@ static class ComboBuilder
             var body = AutomationBody(name, pairs, options, integrity, isDir, BuildSchedule(), processors);
 
             var automationId = api.Call("POST", "/api/automations", body)?["automationId"]?.ToString();
-            Console.WriteLine($"automation created: {automationId}");
+            Console.WriteLine($"automation created: {automationId}  (name: {name})");
             return WaitForRun(api, automationId!, pairs.Count);
         }
         catch (ApiError e) { Fail($"API error {e.Status}: {e.Message}"); return 1; }

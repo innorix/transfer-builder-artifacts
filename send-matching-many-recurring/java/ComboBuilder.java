@@ -311,6 +311,21 @@ public class ComboBuilder {
 
     // ============================================================== devices
     // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+    // *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+    //   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+    static List<String> envPathList(String key) {
+        String v = env(key);
+        if (v != null && v.startsWith("[")) {
+            Object parsed;
+            try { parsed = Json.parse(v); } catch (RuntimeException e) { fail(key + " must be a JSON array of paths"); return null; }
+            if (!(parsed instanceof List)) fail(key + " must be a JSON array of paths");
+            List<String> out = new ArrayList<>();
+            for (Object o : (List<?>) parsed) if (o != null && !o.toString().trim().isEmpty()) out.add(o.toString().trim());
+            return out;
+        }
+        return envList(key);
+    }
+
     static List<String> expandPaths(List<String> paths, int count, String pathsKey, String idsKey) {
         if (paths.isEmpty()) fail(pathsKey + " is required (one path, or one per " + idsKey + ")");
         if (paths.size() == 1) { List<String> out = new ArrayList<>(); for (int i = 0; i < count; i++) out.add(paths.get(0)); return out; }
@@ -324,7 +339,7 @@ public class ComboBuilder {
         String source = require("SOURCE_ID"), sourcePath = require("SOURCE_PATH");
         List<String> targets = envList("TARGET_IDS");
         if (targets.isEmpty()) fail("missing required setting in .env: TARGET_IDS");
-        List<String> paths = expandPaths(envList("TARGET_PATHS"), targets.size(), "TARGET_PATHS", "TARGET_IDS");
+        List<String> paths = expandPaths(envPathList("TARGET_PATHS"), targets.size(), "TARGET_PATHS", "TARGET_IDS");
         List<String[]> pairs = new ArrayList<>();
         for (int i = 0; i < targets.size(); i++)
             pairs.add(new String[]{source, sourcePath, targets.get(i), paths.get(i)});
@@ -358,7 +373,7 @@ public class ComboBuilder {
         Double minMb = envDouble("FILTER_MIN_MB"), maxMb = envDouble("FILTER_MAX_MB");
         if (minMb != null) {
             fo.put("fileSize", obj("size", (long) (minMb * 1024 * 1024), "over", true, "equal", true));
-            if (maxMb != null) System.out.println("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound — only FILTER_MIN_MB ("
+            if (maxMb != null) System.out.println("  WARNING: both size bounds set, but the API's fileSize filter takes ONE bound - only FILTER_MIN_MB ("
                     + minMb + "MB) is applied and FILTER_MAX_MB (" + maxMb + "MB) is IGNORED, so larger files will be transferred");
         } else if (maxMb != null) {
             fo.put("fileSize", obj("size", (long) (maxMb * 1024 * 1024), "over", false, "equal", true));
@@ -521,7 +536,10 @@ public class ComboBuilder {
 
         List<String[]> pairs = devicePairs();
         boolean isDir = envBool("SOURCE_IS_DIR", true);
-        String name = env("NAME", "send-matching-many-recurring");
+        // Automation names must be unique in the workspace and at most 30 characters.
+        // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+        String name = env("NAME", "builder-" + new java.text.SimpleDateFormat("yyMMddHHmmss").format(new java.util.Date()));
+        if (name.length() > 30) fail("NAME must be 30 characters or fewer (got " + name.length() + "): " + name);
         Object[] fo = fileOptions();
         @SuppressWarnings("unchecked") Map<String, Object> options = (Map<String, Object>) fo[0];
         boolean integrity = (Boolean) fo[1];
@@ -534,7 +552,7 @@ public class ComboBuilder {
             Map<String, Object> body = automationBody(name, pairs, options, integrity, isDir, buildSchedule());
 
             String automationId = asStr(asMap(api.call("POST", "/api/automations", body, null)).get("automationId"));
-            System.out.println("automation created: " + automationId);
+            System.out.println("automation created: " + automationId + "  (name: " + name + ")");
             @SuppressWarnings("unchecked") Map<String, Object> s = new LinkedHashMap<>((Map<String, Object>) ((List<Object>) body.get("schedules")).get(0));
             s.remove("startDate"); s.remove("startDateType");
             System.out.println("  repeat: every " + env("REPEAT_EVERY", "day") + " " + Json.write(s));

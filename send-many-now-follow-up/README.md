@@ -43,7 +43,7 @@ Tick these off first. Everything below is done in the INNORIX Platform console (
    | Python | Python 3.8+ and `pip install requests` |
    | Node.js | Node.js 18+ (no packages to install) |
    | Java | Java 11+ (no build tool needed) |
-   | C# | .NET 8 SDK |
+   | C# | .NET 8 SDK or later |
 
 ---
 
@@ -85,7 +85,7 @@ These are the parts of that file that matter for this example (the full file als
 #   INNORIX_ACCESS_TOKEN  short-lived JWT          -> sent as Authorization: Bearer
 #   INNORIX_EMAIL + INNORIX_PASSWORD               -> the script logs in for a token
 INNORIX_API_KEY=
-# INNORIX_WORKSPACE_ID=
+INNORIX_WORKSPACE_ID=          # Workspace ID (Developer dialog, next to the API key)
 
 # ── Devices ─────────────────────────────────────────────────────────────
 # Use each device's deviceId (in the product: Devices -> select the device -> the ID at the top-right).
@@ -93,8 +93,9 @@ SOURCE_ID=<deviceId>
 SOURCE_PATH=C:/data/out
 TARGET_IDS=<deviceId>,<deviceId>,<deviceId>   # every target device, comma separated
 TARGET_PATHS=C:/incoming,/data/incoming,/data/incoming   # one path for every target, or one per target in the same order
+# TARGET_PATHS=["C:/Data, 2026/in","/data/incoming"]   # JSON array form when a path contains a comma
 SOURCE_IS_DIR=true            # false when the source path is a single file
-NAME=send-many-now-follow-up
+NAME=                         # automation name: unique in the workspace, 30 characters max (blank = builder-<yymmddHHMMSS>, new every run)
 
 # ── When it runs ────────────────────────────────────────────────────────
 # Right now. The script waits for the run and prints the result.
@@ -115,7 +116,8 @@ INTEGRITY=true                # verify each file after the transfer
 NOTIFY_EVENTS=completed,error
 
 # Message (slack, microsoft_teams, discord, telegram, ...) — a workspace-wide integration.
-#   Slack needs webhookUrl (and channel) in MESSAGE_CONFIG — without them it is saved but sends nothing.
+#   Slack needs webhookUrl (and channel) in MESSAGE_CONFIG. While a *_CONFIG still has a placeholder (XXX)
+#   or misses a required field, that action is skipped for the run; the transfer itself still runs.
 #   MESSAGE_EVENTS overrides NOTIFY_EVENTS for this action only (blank = NOTIFY_EVENTS).
 ON_MESSAGE=true
 MESSAGE_TYPE=slack
@@ -143,7 +145,7 @@ VIRUS_SCAN_CONFIG={"scanTiming":"before_transfer_source","onDetection":"block_tr
 | Key | Put here | Where to find it |
 |---|---|---|
 | `INNORIX_API_KEY` | Your personal API key | Console → profile menu (bottom-left) → **Developer** |
-| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Uncomment and set it if your account has more than one workspace |
+| `INNORIX_WORKSPACE_ID` | Your workspace ID (optional) | Same dialog. Set it if your account has more than one workspace |
 | `SOURCE_ID` | The source device ID | Console → **Devices** → select device → ID at top-right |
 | `TARGET_IDS` | All target device IDs, comma-separated | Same place, one per target |
 | `SOURCE_PATH` | Folder on the source device | Any existing folder; use `/` even on Windows |
@@ -193,9 +195,9 @@ To use a different `.env`, pass its path: `python combo_builder.py path/to/other
 integrations:
   ON_MESSAGE: notification/slack 'builder-message-slack' created (I2025…)
   ON_VIRUS_SCAN: security/microsoft_defender 'builder-virus-scan-defender' created (I2025…)
-automation created: A2025…
+automation created: A2025…  (name: builder-261030…)
   waiting for the run to start and complete (polling every 3s; set WAIT=false to skip)...
-  run started: 3 transfer(s) — T2025…1, T2025…2, T2025…3
+  run started: 3 transfer(s) - T2025…1, T2025…2, T2025…3
     status: transferring (46%)  [9s elapsed]
     status: complete (100%)  [15s elapsed]
   finished T2025…1: complete (12 files)
@@ -203,20 +205,21 @@ automation created: A2025…
   finished T2025…3: complete (12 files)
 ```
 
-If you see a line like this, the follow-up action was saved but is not yet usable:
+A follow-up action that is not set up yet is skipped for this run, and the transfer still runs. The script says which one and why:
 
 ```text
-  ! ON_MESSAGE: MESSAGE_CONFIG is missing required fields: webhookUrl — the integration is saved but will not work
+  ON_MESSAGE: skipped - MESSAGE_CONFIG still has the placeholder value (XXX). Put your real settings in to turn it on.
+  ON_MESSAGE: skipped - MESSAGE_CONFIG is missing required fields: webhookUrl. Add them to turn it on.
 ```
 
-Add the listed fields to the JSON in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) and run again. The script reuses the integration it already created, so running twice is safe.
+Put your real values in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) and run again. An integration the script already created (same type and name) is reused, but each run creates a new automation.
 
 ### Confirm the result
 
 1. **Files arrived:** the files are in `TARGET_PATHS` on **every** target device.
 2. **Console:** open **Transfers** (or **History**) in <https://app.innorix.com>; the run shows **Complete** with the file count.
 3. **Slack:** the channel in `MESSAGE_CONFIG` got a message when the transfer started and another when it completed.
-4. **Automations:** an automation named `send-many-now-follow-up` was created. It has already run; delete it or keep it to run again from the console.
+4. **Automations:** an automation named `builder-<yymmddHHMMSS>` (or your `NAME`) was created; the script printed it after `automation created:`. It has already run; delete it or keep it to run again from the console.
 
 ---
 
@@ -232,7 +235,7 @@ Add the listed fields to the JSON in `MESSAGE_CONFIG` (or `VIRUS_SCAN_CONFIG`) a
 | `no transfer started within 120s` | The automation was created but no device picked it up. Check the devices are **online**; then raise `APPEAR_WAIT=300`. |
 | `only 2 of 3 transfer(s) started` | One device is offline or slow. Check it in **Devices**; raise `APPEAR_WAIT` if it is just slow. |
 | `no progress for 60s; check the target agent/connection` | The transfer stalled. Check the receiving device is online and the target folder is writable. |
-| `… is missing required fields` | Add the listed fields to the `*_CONFIG` JSON. To see all fields a provider needs: `GET /api/integrations/rules/<type>`. |
+| `skipped - … placeholder value (XXX)` / `skipped - … missing required fields` | That follow-up was turned off for this run; the transfer still ran. Put real values in the `*_CONFIG` JSON. To see all fields a provider needs: `GET /api/integrations/rules/<type>`. |
 | The files are not scanned | Only `VIRUS_SCAN_TYPE=microsoft_defender` scans today; other scanners are saved but do nothing. Defender must be present on the source device. |
 | `SAVE_PATH must be root|date|device` / `DUPLICATE_ACTION must be …` | Use one of the listed values exactly as written. |
 | `cannot reach https://app.innorix.com` | Network or proxy. Node.js behind a proxy: `NODE_USE_ENV_PROXY=1 node combo_builder.js` (Node 22.21+ / 24+). |

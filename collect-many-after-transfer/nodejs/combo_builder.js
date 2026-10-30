@@ -166,6 +166,19 @@ function nowIso() {
 
 // ================================================================== devices
 // Line a *_PATHS list up with its *_IDS list: 1 path = same for all, N = one each.
+// *_PATHS: comma separated, or a JSON array when a path itself contains a comma:
+//   TARGET_PATHS=["C:/Data, 2026/out","/srv/in"]
+function envPathList(key) {
+  const v = env(key);
+  if (v && v.startsWith('[')) {
+    let list;
+    try { list = JSON.parse(v); } catch (e) { fail(`${key} must be a JSON array of paths: ${e.message}`); }
+    if (!Array.isArray(list)) fail(`${key} must be a JSON array of paths`);
+    return list.map((x) => String(x).trim()).filter(Boolean);
+  }
+  return envList(key);
+}
+
 function expandPaths(paths, count, pathsKey, idsKey) {
   if (!paths.length) fail(`${pathsKey} is required (one path, or one per ${idsKey})`);
   if (paths.length === 1) return Array(count).fill(paths[0]);
@@ -178,7 +191,7 @@ function devicePairs() {
   const target = require_('TARGET_ID'), targetPath = require_('TARGET_PATH');
   const sources = envList('SOURCE_IDS');
   if (!sources.length) fail('missing required setting in .env: SOURCE_IDS');
-  const paths = expandPaths(envList('SOURCE_PATHS'), sources.length, 'SOURCE_PATHS', 'SOURCE_IDS');
+  const paths = expandPaths(envPathList('SOURCE_PATHS'), sources.length, 'SOURCE_PATHS', 'SOURCE_IDS');
   return sources.map((s, i) => [s, paths[i], target, targetPath]);
 }
 
@@ -264,18 +277,26 @@ function automationBody(name, pairs, options, integrity, isDir, schedule) {
     schedules: [schedule],
     step: 1, isUpcoming: false,
   };
-  // workflow id shared by the chain (generated when FLOW_ID is blank)
+  // workflow id shared by the chain; main() replaces it with the previous automation's when FLOW_ID is blank
   body.flowId = env('FLOW_ID') || `builder-flow-${Math.floor(Date.now() / 1000)}`;
   return body;
 }
 
 // ================================================================== main
+function runStamp() {
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).slice(-2)}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function main() {
   loadEnvFile(process.argv[2] || path.join(__dirname, '.env'));
 
   const pairs = devicePairs();
   const isDir = envBool('SOURCE_IS_DIR', true);
-  const name = env('NAME') || 'collect-many-after-transfer';
+  // Automation names must be unique in the workspace and at most 30 characters.
+  // Blank NAME -> a new name for every run: builder-<yymmddHHMMSS>.
+  const name = env('NAME') || `builder-${runStamp()}`;
+  if (name.length > 30) fail(`NAME must be 30 characters or fewer (got ${name.length}): ${name}`);
   const { options, integrity } = fileOptions();
 
   const api = await new Api().init();
@@ -285,8 +306,16 @@ async function main() {
   try {
     const body = automationBody(name, pairs, options, integrity, isDir, buildSchedule());
 
+    // Join the previous automation's workflow: same flowId (unless FLOW_ID is set) and the next step.
+    const prev = await api.call('GET', `/api/automations/${encodeURIComponent(env('PREV_AUTOMATION_ID'))}`)
+      .catch((e) => { console.log(`  note: could not read the previous automation (${e.message}); using a new workflow id`); return null; });
+    if (prev) {
+      if (!env('FLOW_ID') && prev.flowId) body.flowId = prev.flowId;
+      if (Number.isInteger(prev.step)) body.step = prev.step + 1;
+    }
+
     const automationId = (await api.call('POST', '/api/automations', body)).automationId;
-    console.log(`automation created: ${automationId}`);
+    console.log(`automation created: ${automationId}  (name: ${name})`);
     console.log(`  chained after automation: ${env('PREV_AUTOMATION_ID')} (flowId ${body.flowId})`);
   } catch (e) {
     if (e instanceof ApiError) fail(`API error ${e.status}: ${e.message}`);

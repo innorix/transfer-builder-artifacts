@@ -83,7 +83,7 @@ The transfer type and start condition are fixed in this example's code, so `TRAN
 | `TARGET_ID` | ✔ | `<deviceId>` | Target device ID |
 | `TARGET_PATH` | ✔ | `/data/incoming` | Path on the target device |
 | `SOURCE_IS_DIR` |  | `true` | `false` when the source path is a single file |
-| `NAME` |  | `send-matching-one-scheduled-follow-up` | Automation name |
+| `NAME` |  | — | Automation name: unique in the workspace, 30 characters max; blank = `builder-<yymmddHHMMSS>`, a new name every run |
 | `SCHEDULE_AT` | ✔ | `2026-11-02T09:00:00` | Date and time of the one-time run (local to `SCHEDULE_TZ`) |
 | `SCHEDULE_TZ` |  | `Asia/Seoul` | Timezone of the automation |
 | `FILTER_EXT` |  | `exe,msi,bat` | Extension list for the Type Filter |
