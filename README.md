@@ -17,7 +17,7 @@ Choose the path that best describes you:
 ### How the pieces fit together
 
 1. **Transfer Builder page** — choose what you want to do and configure the options.
-2. **Builder directory** — the last part of the Builder page URL matches the folder name in this repository.
+2. **Builder directory** — the last part of the Builder page URL matches the folder name in this repository. A few folders have [no Builder page](#get-code-examples-without-a-builder-page).
 3. **Language directory** — choose `java/`, `python/`, `csharp/`, or `nodejs/`.
 4. **Configuration file** — supply the API connection details and transfer settings required by that example.
 5. **INNORIX Platform** — the code calls the Platform API and uses the devices and paths you configured.
@@ -191,6 +191,22 @@ Choose a builder based on the scenario. The first link opens the matching folder
 | [`collect-many-on-request-follow-up/`](./collect-many-on-request-follow-up/) | [Collect Files from Many Devices When an External Request Arrives With Follow-Up Actions](https://innorix.com/en/builder/collect-many-on-request-follow-up) |
 | [`collect-matching-many-on-request/`](./collect-matching-many-on-request/) | [Collect Matching Files from Many Devices When an External Request Arrives](https://innorix.com/en/builder/collect-matching-many-on-request) |
 | [`collect-matching-many-on-request-follow-up/`](./collect-matching-many-on-request-follow-up/) | [Collect Matching Files from Many Devices When an External Request Arrives With Follow-Up Actions](https://innorix.com/en/builder/collect-matching-many-on-request-follow-up) |
+
+### Get Code Examples Without a Builder Page
+
+**Get code** of a simulated design can also give these transfers. They have no Builder page, so the folder name does not match a URL. Their scripts can also print the plan without sending anything (`INNORIX_EXECUTION_MODE=simulation`).
+
+| Repository directory | Transfer |
+|---|---|
+| [`many-to-many-now/`](./many-to-many-now/) | Send Files from Many Devices to Many Devices Right Now |
+| [`many-to-many-scheduled/`](./many-to-many-scheduled/) | Send Files from Many Devices to Many Devices at a Scheduled Time |
+| [`many-to-many-recurring/`](./many-to-many-recurring/) | Send Files from Many Devices to Many Devices on a Recurring Schedule |
+| [`multi-stage-now/`](./multi-stage-now/) | Send Files Through Several Stages Right Now |
+| [`multi-stage-scheduled/`](./multi-stage-scheduled/) | Send Files Through Several Stages at a Scheduled Time |
+| [`multi-stage-recurring/`](./multi-stage-recurring/) | Send Files Through Several Stages on a Recurring Schedule |
+| [`sync-folders/`](./sync-folders/) | Keep a Folder on Two Devices in Sync |
+
+For a design that sends from one device to one or many, or collects from many, use the tables above.
 
 ## Select a Builder Folder
 
